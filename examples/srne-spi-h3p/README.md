@@ -68,9 +68,13 @@ magazynem energii*:
 |---|---|---|---|
 | `charge` (tanio) | Sieć (UTI) | Hybryda (PV + sieć) | bezpieczny prąd z integracji |
 | `battery` (drogo) | SBU | Tylko PV | – |
-| `hold` (pośrednio) | Sieć (UTI) | Tylko PV | – |
+| `hold` (pośrednio, albo tanio, ale panele wystarczają) | Słońce (SOL): dom z paneli, brakująca część z sieci | Tylko PV | – |
 | `auto` | SBU | Tylko PV | – |
 | `outage` | falownik przełącza się sam | – | – |
+
+W trybie SOL falownik SRNE zasila dom z paneli, a brakującą część bierze z sieci – magazyn
+jest używany dopiero przy braku sieci. Sprawdź to zachowanie na swoim egzemplarzu (opis
+trybów różni się między wersjami instrukcji).
 
 ## 5. Zabezpieczenia w samym falowniku
 

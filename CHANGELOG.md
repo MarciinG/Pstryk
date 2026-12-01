@@ -3,6 +3,13 @@
 Nowe wydanie tworzy się automatycznie po zmianie wersji w
 `custom_components/pstryk_ems/manifest.json`. Opis wydania pochodzi z sekcji poniżej.
 
+## [0.2.2]
+
+### Zmiany
+- Tani prąd nie oznacza już automatycznie ładowania z sieci: jeśli produkcja paneli przekracza zużycie domu o ustawiony zapas (domyślnie 0,5 kW), dom i magazyn zasilają panele (tryb `hold`). Gdy paneli jest za mało, tani prąd z sieci doładowuje magazyn. Wymaga czujnika zużycia domu; bez niego działa jak wcześniej (sama produkcja PV)
+- Nowa opcja *Nadwyżka PV, przy której nie ładować z sieci* (kategoria *Panele PV*), atrybut `pv_sufficient`
+- Przykład SRNE: w trybie `hold` priorytet wyjścia **SOL** (dom najpierw z paneli) zamiast UTI
+
 ## [0.2.1]
 
 ### Nowości

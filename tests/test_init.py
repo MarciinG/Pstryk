@@ -189,3 +189,24 @@ async def test_pv_power_blocks_grid_charging(hass, warsaw, aioclient_mock, freez
     hass.states.async_set("sensor.pv_power", "50", {"unit_of_measurement": "W"})
     await hass.async_block_till_done()
     assert hass.states.get("sensor.pstryk_battery_mode").state == "charge"
+
+
+async def test_pv_vs_load_decides_grid_charging(hass, warsaw, aioclient_mock, freezer):
+    hass.states.async_set("sensor.battery_soc", "40")
+    hass.states.async_set("sensor.pv_power", "1500", {"unit_of_measurement": "W"})
+    hass.states.async_set("sensor.load_power", "2000", {"unit_of_measurement": "W"})
+    _mock_api(aioclient_mock, freezer, 2)
+    await _setup(hass, {CONF_SOC_ENTITY: "sensor.battery_soc",
+                        "pv_power_entity": "sensor.pv_power",
+                        "load_power_entity": "sensor.load_power"})
+    # Panele produkują, ale mniej niż zużycie -> tani prąd z sieci ładuje magazyn
+    assert hass.states.get("sensor.pstryk_battery_mode").state == "charge"
+    # Panele 3 kW > dom 2 kW + 0.5 kW -> bez ładowania z sieci
+    hass.states.async_set("sensor.pv_power", "3000", {"unit_of_measurement": "W"})
+    await hass.async_block_till_done()
+    mode = hass.states.get("sensor.pstryk_battery_mode")
+    assert mode.state == "hold" and mode.attributes["pv_sufficient"] is True
+    # Dom zaczyna zużywać więcej -> znowu ładowanie z sieci
+    hass.states.async_set("sensor.load_power", "2900", {"unit_of_measurement": "W"})
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.pstryk_battery_mode").state == "charge"

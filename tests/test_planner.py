@@ -266,3 +266,21 @@ def test_no_export_keeps_energy_for_morning_peak():
     plan = make_plan(slots(prices), at(4, 30), 90, cfg, pv=pv)  # 05:30 lokalnie, przed szczytem
     assert plan.mode != Mode.BATTERY
     assert plan.pv_overflow_kwh == 0
+
+
+def test_pv_sufficient_blocks_grid_charging_only_when_enough():
+    from custom_components.pstryk_ems.planner import update_pv_sufficient
+
+    # Panele 3 kW, dom 1 kW -> nadwyżka 2 kW -> bez ładowania z sieci
+    pv = PvState(power_kw=3.0, producing=True, sufficient=True, surplus_kw=2.0)
+    plan = make_plan(slots(DAY), at(12), 40, ABS, pv=pv)
+    assert plan.mode == Mode.HOLD and "pokrywają zużycie" in plan.reason
+    # Panele 1 kW, dom 2 kW -> za mało -> tani prąd z sieci ładuje magazyn
+    pv = PvState(power_kw=1.0, producing=True, sufficient=False, surplus_kw=-1.0)
+    assert make_plan(slots(DAY), at(12), 40, ABS, pv=pv).mode == Mode.CHARGE
+    # Histereza: włącz od 0.5 kW nadwyżki, wyłącz poniżej 0.25 kW
+    cfg = PlannerConfig(pv_sufficient_margin_kw=0.5)
+    s = False
+    for surplus, expected in [(0.3, False), (0.6, True), (0.3, True), (0.2, False), (None, None)]:
+        s = update_pv_sufficient(bool(s), surplus, cfg)
+        assert s is expected, surplus

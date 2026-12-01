@@ -51,7 +51,7 @@ Ustaw raz (z HA albo z wyświetlacza):
 |---|---|---|---|
 | `charge` (tanio) | Grid | 100% | ładowanie z sieci i paneli do 100% |
 | `battery` (drogo) | Disabled | 25% | dom z paneli i magazynu, rozładowanie do 25% |
-| `hold` (pośrednio) | Disabled | 100% | magazyn się nie rozładowuje, panele go ładują |
+| `hold` (pośrednio, albo tanio, ale panele wystarczają) | Disabled | 100% | dom z paneli (Load First), brakująca część z sieci; magazyn się nie rozładowuje, panele go ładują |
 | `auto` | Disabled | 25% | zwykła autokonsumpcja |
 | `outage` | – | – | Deye sam przełącza wyjście awaryjne |
 

@@ -35,6 +35,7 @@ CONF_PV_FORECAST_TODAY_ENTITY = "pv_forecast_today_entity"
 CONF_PV_FORECAST_TOMORROW_ENTITY = "pv_forecast_tomorrow_entity"
 CONF_PV_MIN_POWER_KW = "pv_min_power_kw"
 CONF_PV_BATTERY_SHARE = "pv_battery_share"
+CONF_PV_SUFFICIENT_MARGIN = "pv_sufficient_margin_kw"
 CONF_EXPORT_ALLOWED = "export_allowed"
 CONF_WINDOW_HOURS = "window_hours"
 # Koszt zużycia magazynu
@@ -93,6 +94,7 @@ DEFAULT_OPTIONS: dict = {
     CONF_PV_FORECAST_TOMORROW_ENTITY: None,
     CONF_PV_MIN_POWER_KW: 0.3,
     CONF_PV_BATTERY_SHARE: 50,
+    CONF_PV_SUFFICIENT_MARGIN: 0.5,
     CONF_EXPORT_ALLOWED: True,
     CONF_WINDOW_HOURS: 3,
     CONF_CYCLE_COST: 0.15,

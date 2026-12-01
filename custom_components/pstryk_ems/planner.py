@@ -90,6 +90,7 @@ class PlannerConfig:
     idle_mode: str = IDLE_SMART
     pv_min_power_kw: float = 0.3  # powyżej tej mocy uznajemy, że panele produkują
     pv_battery_share: float = 50  # jaka część prognozy PV trafi do magazynu (%)
+    pv_sufficient_margin_kw: float = 0.5  # nadwyżka PV ponad zużycie, by nie ładować z sieci
     export_allowed: bool = True  # False = nadwyżki PV nie można oddać do sieci
     cycle_cost: float = 0.0  # koszt zużycia magazynu na 1 kWh przepuszczoną przez magazyn
 
@@ -100,6 +101,10 @@ class PvState:
 
     power_kw: float | None = None
     producing: bool = False
+    # Panele pokrywają zużycie domu z zapasem na ładowanie magazynu.
+    # None = brak pomiaru zużycia – wtedy decyduje samo `producing`.
+    sufficient: bool | None = None
+    surplus_kw: float | None = None  # produkcja − zużycie
     forecast_today_kwh: float | None = None  # pozostała produkcja do końca dnia
     forecast_tomorrow_kwh: float | None = None
     tz: tzinfo = timezone.utc  # strefa czasowa do ustalenia "dziś"/"jutro"
@@ -402,9 +407,17 @@ def make_plan(
     elif current.buy <= 0 and (soc is None or soc < cfg.max_soc):
         # Ujemna cena: pobór z sieci jest opłacalny nawet przy produkcji PV
         mode, reason = Mode.CHARGE, f"Ujemna cena: {current.buy:.2f} {_unit()}{soc_txt}"
-    elif current in charge_slots and pv.producing:
+    elif current in charge_slots and (
+        pv.sufficient if pv.sufficient is not None else pv.producing
+    ):
         mode = Mode.HOLD
-        reason = f"Tanio, ale panele produkują – magazyn ładuje się z PV{soc_txt}"
+        if pv.surplus_kw is not None:
+            reason = (
+                f"Tanio, ale panele pokrywają zużycie (nadwyżka {pv.surplus_kw:.1f} kW) "
+                f"i ładują magazyn – bez ładowania z sieci{soc_txt}"
+            )
+        else:
+            reason = f"Tanio, ale panele produkują – magazyn ładuje się z PV{soc_txt}"
     elif current in charge_slots:
         if soc is not None and soc >= cfg.max_soc:
             mode, reason = idle, f"Tanio, ale magazyn pełny{soc_txt}"
@@ -599,3 +612,19 @@ def apply_dwell(
         discharge_slots=plan.discharge_slots,
         schedule=plan.schedule,
     )
+
+
+def update_pv_sufficient(
+    sufficient: bool, surplus_kw: float | None, cfg: PlannerConfig
+) -> bool | None:
+    """Czy panele pokrywają zużycie domu z zapasem (z histerezą).
+
+    Włącza się przy nadwyżce ≥ marginesu, wyłącza poniżej połowy marginesu.
+    """
+    if surplus_kw is None:
+        return None
+    if surplus_kw >= cfg.pv_sufficient_margin_kw:
+        return True
+    if surplus_kw < cfg.pv_sufficient_margin_kw / 2:
+        return False
+    return sufficient

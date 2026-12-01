@@ -23,11 +23,12 @@ use_blueprint:
       - action: select.select_option
         target: { entity_id: select.srne_charge_priority }
         data: { option: "Tylko PV" }
-    # POŚREDNIO: dom z sieci, magazyn się nie rozładowuje, ładuje się tylko z paneli
+    # POŚREDNIO lub TANIO, ALE PANELE WYSTARCZAJĄ: dom najpierw z paneli, brakująca część
+    # z sieci; magazyn się nie rozładowuje i ładuje tylko z paneli
     hold_actions:
       - action: select.select_option
         target: { entity_id: select.srne_output_priority }
-        data: { option: "Sieć (UTI)" }
+        data: { option: "Słońce (SOL)" }
       - action: select.select_option
         target: { entity_id: select.srne_charge_priority }
         data: { option: "Tylko PV" }

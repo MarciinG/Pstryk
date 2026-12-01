@@ -95,15 +95,17 @@
           "export_allowed": "Mogę oddawać nadwyżkę PV do sieci",
           "load_power_entity": "Czujnik mocy zużycia domu (W/kW)",
           "surplus_on_soc": "Nadwyżka PV: włącz od SoC",
-          "surplus_off_soc": "Nadwyżka PV: wyłącz poniżej SoC"
+          "surplus_off_soc": "Nadwyżka PV: wyłącz poniżej SoC",
+          "pv_sufficient_margin_kw": "Nadwyżka PV, przy której nie ładować z sieci"
         },
         "data_description": {
           "pv_power_entity": "Gdy panele produkują, magazyn nie jest ładowany z sieci (wyjątek: ujemna cena).",
           "pv_forecast_today_entity": "Np. z integracji Forecast.Solar lub Solcast. Pozwala nie kupować w nocy energii, którą dadzą panele przed wieczornym szczytem.",
           "pv_battery_share": "Reszta produkcji pokrywa bieżące zużycie domu. Zimą ustaw mniej, latem więcej.",
           "export_allowed": "Wyłącz, jeśli nie masz umowy prosumenckiej / falownik ma blokadę eksportu. Wtedy przed słonecznym dniem magazyn jest opróżniany w godzinach pośrednich, żeby zmieścić produkcję z paneli.",
-          "load_power_entity": "Opcjonalny. Do szacowania mocy nadwyżki PV (produkcja − zużycie).",
-          "surplus_on_soc": "Falownik bez oddawania do sieci ogranicza produkcję przy pełnym magazynie, więc nadwyżkę rozpoznajemy po wysokim SoC przy produkcji PV."
+          "load_power_entity": "Zalecany. Do porównania produkcji PV ze zużyciem (czy panele wystarczą) i do mocy nadwyżki PV.",
+          "surplus_on_soc": "Falownik bez oddawania do sieci ogranicza produkcję przy pełnym magazynie, więc nadwyżkę rozpoznajemy po wysokim SoC przy produkcji PV.",
+          "pv_sufficient_margin_kw": "Gdy produkcja paneli przekracza zużycie domu o tę wartość, w tanich godzinach dom i magazyn zasilają panele, a nie sieć. Przy mniejszej produkcji tani prąd z sieci doładowuje magazyn. Wymaga czujnika zużycia domu – bez niego wystarczy, że panele produkują."
         }
       },
       "grid": {

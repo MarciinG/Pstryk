@@ -53,6 +53,7 @@ from .const import (
     CONF_PV_FORECAST_TOMORROW_ENTITY,
     CONF_PV_MIN_POWER_KW,
     CONF_PV_POWER_ENTITY,
+    CONF_PV_SUFFICIENT_MARGIN,
     CONF_SOC_ENTITY,
     CONF_SOC_HYSTERESIS,
     CONF_STORM_ENTITY,
@@ -177,6 +178,7 @@ def _schema_pv(o: Mapping[str, Any]) -> vol.Schema:
             **_req(CONF_PV_BATTERY_SHARE, o, _number(0, 100, 5, "%")),
             **_req(CONF_EXPORT_ALLOWED, o, sel.BooleanSelector()),
             **_entity(CONF_LOAD_POWER_ENTITY, o, device_class="power"),
+            **_req(CONF_PV_SUFFICIENT_MARGIN, o, _number(0, 20, 0.1, "kW")),
             **_req(CONF_SURPLUS_ON_SOC, o, _number(0, 100, 1, "%")),
             **_req(CONF_SURPLUS_OFF_SOC, o, _number(0, 100, 1, "%")),
         }

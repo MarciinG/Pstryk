@@ -55,6 +55,7 @@ from .const import (
     CONF_PV_FORECAST_TOMORROW_ENTITY,
     CONF_PV_MIN_POWER_KW,
     CONF_PV_POWER_ENTITY,
+    CONF_PV_SUFFICIENT_MARGIN,
     CONF_SOC_ENTITY,
     CONF_SOC_HYSTERESIS,
     CONF_STORM_ENTITY,
@@ -97,6 +98,7 @@ from .planner import (
     outage_plan,
     update_discharge_lock,
     update_pv_flag,
+    update_pv_sufficient,
 )
 from .usage import DayUsage, UsageSummary, YearSummary, summarize, summarize_year
 
@@ -163,6 +165,7 @@ def planner_config(options: dict) -> PlannerConfig:
         idle_mode=opts[CONF_IDLE_MODE],
         pv_min_power_kw=float(opts[CONF_PV_MIN_POWER_KW]),
         pv_battery_share=float(opts[CONF_PV_BATTERY_SHARE]),
+        pv_sufficient_margin_kw=float(opts[CONF_PV_SUFFICIENT_MARGIN]),
         export_allowed=bool(opts[CONF_EXPORT_ALLOWED]),
         cycle_cost=float(opts[CONF_CYCLE_COST]),
     )
@@ -189,6 +192,7 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         self.pv_today_entity: str | None = opts.get(CONF_PV_FORECAST_TODAY_ENTITY)
         self.pv_tomorrow_entity: str | None = opts.get(CONF_PV_FORECAST_TOMORROW_ENTITY)
         self._pv_producing = False
+        self._pv_sufficient = False
         self.phase_entities: list[str] = list(opts.get(CONF_PHASE_ENTITIES) or [])
         self.voltage_entities: list[str] = list(opts.get(CONF_GRID_VOLTAGE_ENTITIES) or [])
         self.battery_power_entity: str | None = opts.get(CONF_BATTERY_POWER_ENTITY)
@@ -352,13 +356,34 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             self.cfg.charge_power_kw * 1000,
         )
 
+    def _pv_surplus_kw(self, pv_kw: float | None) -> float | None:
+        """Produkcja PV − zużycie domu (kW); None bez obu pomiarów."""
+        load = self._read_number(self.load_power_entity, "kW")
+        if pv_kw is None or load is None:
+            return None
+        return pv_kw - load
+
+    def _pv_flags_changed(self) -> bool:
+        power = self._read_number(self.pv_power_entity, "kW")
+        if update_pv_flag(self._pv_producing, power, self.cfg) != self._pv_producing:
+            return True
+        sufficient = update_pv_sufficient(
+            self._pv_sufficient, self._pv_surplus_kw(power), self.cfg
+        )
+        return sufficient is not None and sufficient != self._pv_sufficient
+
     def read_pv(self) -> PvState:
         """Bieżąca produkcja i prognoza PV."""
         power = self._read_number(self.pv_power_entity, "kW")
         self._pv_producing = update_pv_flag(self._pv_producing, power, self.cfg)
+        surplus = self._pv_surplus_kw(power)
+        sufficient = update_pv_sufficient(self._pv_sufficient, surplus, self.cfg)
+        self._pv_sufficient = bool(sufficient)
         return PvState(
             power_kw=power,
             producing=self._pv_producing,
+            sufficient=sufficient,
+            surplus_kw=surplus,
             forecast_today_kwh=self._read_number(self.pv_today_entity, "kWh"),
             forecast_tomorrow_kwh=self._read_number(self.pv_tomorrow_entity, "kWh"),
             tz=dt_util.get_default_time_zone(),
@@ -721,14 +746,14 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             def _pv_changed(event: Event[EventStateChangedData]) -> None:
                 # Moc PV zmienia się co kilka sekund – przeliczamy tylko, gdy panele
                 # zaczynają lub przestają produkować.
-                power = self._read_number(self.pv_power_entity, "kW")
-                if update_pv_flag(self._pv_producing, power, self.cfg) != self._pv_producing:
+                if self._pv_flags_changed():
                     self.async_recompute()
 
+            pv_watch = [self.pv_power_entity]
+            if self.load_power_entity:
+                pv_watch.append(self.load_power_entity)
             entry.async_on_unload(
-                async_track_state_change_event(
-                    self.hass, [self.pv_power_entity], _pv_changed
-                )
+                async_track_state_change_event(self.hass, pv_watch, _pv_changed)
             )
 
 

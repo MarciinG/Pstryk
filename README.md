@@ -72,9 +72,12 @@ Najważniejsze opcje:
 
 ### Panele PV
 
-1. **Gdy panele produkują, magazyn nie ładuje się z sieci.** W tanich godzinach integracja
-   ustawia wtedy `hold` (dom z PV i sieci, magazyn się nie rozładowuje i ładuje z nadwyżki PV).
-   Z sieci ładuje dopiero, gdy produkcja spadnie, np. w nocy albo wieczorem.
+1. **Gdy panele wystarczają, nie ładujemy z sieci – nawet przy tanim prądzie.** Jeśli
+   produkcja paneli przekracza zużycie domu o ustawiony zapas (domyślnie 0,5 kW), w tanich
+   godzinach tryb to `hold`: dom i magazyn zasilają panele, a sieć tylko uzupełnia chwilowe
+   braki. Gdy paneli jest za mało (pochmurno, rano, wieczór), tani prąd z sieci doładowuje
+   magazyn. Wymaga czujnika zużycia domu – bez niego wystarczy, że panele produkują
+   (próg 0,3 kW).
 2. **Prognoza PV zmniejsza ładowanie nocne.** Jeśli przed wieczornym szczytem panele mają
    dostarczyć do magazynu np. 4 kWh, integracja w nocy dokupi z sieci tylko brakującą resztę.
    W słoneczny dzień nie kupi nic.

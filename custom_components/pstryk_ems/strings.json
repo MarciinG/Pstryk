@@ -95,15 +95,17 @@
           "export_allowed": "PV surplus can be exported to the grid",
           "load_power_entity": "House load power sensor (W/kW)",
           "surplus_on_soc": "PV surplus: on from SoC",
-          "surplus_off_soc": "PV surplus: off below SoC"
+          "surplus_off_soc": "PV surplus: off below SoC",
+          "pv_sufficient_margin_kw": "PV surplus that blocks grid charging"
         },
         "data_description": {
           "pv_power_entity": "While panels produce, the battery is not charged from the grid (except at negative prices).",
           "pv_forecast_today_entity": "E.g. Forecast.Solar or Solcast. Avoids buying grid energy that the panels will provide before the evening peak.",
           "pv_battery_share": "The rest covers the house load. Lower in winter, higher in summer.",
           "export_allowed": "Turn off for zero-export installations. The battery is then emptied in mid-price hours before a sunny day to make room for PV.",
-          "load_power_entity": "Optional. To estimate PV surplus power.",
-          "surplus_on_soc": "Surplus is detected by high SoC while PV produces."
+          "load_power_entity": "Recommended. Compares PV with house load.",
+          "surplus_on_soc": "Surplus is detected by high SoC while PV produces.",
+          "pv_sufficient_margin_kw": "If PV exceeds house load by this value, cheap hours use PV instead of grid charging. Needs the house load sensor."
         }
       },
       "grid": {
