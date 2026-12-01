@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from collections import deque
+from datetime import datetime, timedelta, timezone, tzinfo
 import logging
 from typing import Any
 
 import aiohttp
 
-from .const import API_BASE_URL, API_TIMEOUT
+from .const import API_BASE_URL, API_MAX_REQUESTS_PER_HOUR, API_TIMEOUT
 from .planner import PriceSlot
+from .usage import DayUsage, parse_daily_usage
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,6 +72,12 @@ def parse_pricing(payload: dict[str, Any]) -> list[PriceSlot]:
                 sell=sell,
                 is_cheap=bool(pricing.get("is_cheap", False)),
                 is_expensive=bool(pricing.get("is_expensive", False)),
+                net=_to_float(pricing.get("price_net")),
+                tge=_to_float(pricing.get("tge_price")),
+                dist=_to_float(pricing.get("dist_price")),
+                service=_to_float(pricing.get("service_price")),
+                vat=_to_float(pricing.get("vat_component")),
+                excise=_to_float(pricing.get("excise_component")),
             )
         )
     slots.sort(key=lambda s: s.start)
@@ -82,13 +90,38 @@ class PstrykApi:
     def __init__(self, session: aiohttp.ClientSession, api_key: str) -> None:
         self._session = session
         self._api_key = api_key.strip()
+        # Znaczniki czasu wysłanych zapytań – regulamin API: max 3 na godzinę
+        self.request_log: deque[datetime] = deque()
+
+    def _prune(self, now: datetime) -> None:
+        while self.request_log and now - self.request_log[0] >= timedelta(hours=1):
+            self.request_log.popleft()
+
+    def requests_last_hour(self) -> int:
+        """Liczba zapytań wysłanych w ostatniej godzinie."""
+        self._prune(datetime.now(timezone.utc))
+        return len(self.request_log)
+
+    def budget_left(self, reserve: int = 0) -> bool:
+        """Czy można wysłać zapytanie, zostawiając `reserve` wolnych miejsc."""
+        return self.requests_last_hour() < API_MAX_REQUESTS_PER_HOUR - reserve
+
+    def _take_slot(self) -> None:
+        now = datetime.now(timezone.utc)
+        self._prune(now)
+        if len(self.request_log) >= API_MAX_REQUESTS_PER_HOUR:
+            wait = (self.request_log[0] + timedelta(hours=1) - now).total_seconds()
+            raise PstrykRateLimitError(max(wait, 1.0))
+        self.request_log.append(now)
 
     async def _get(self, params: dict[str, str]) -> dict[str, Any]:
         headers = {"Authorization": self._api_key, "Accept": "application/json"}
         last_err: Exception | None = None
-        for attempt, delay in enumerate((0, 2, 5)):
+        # Każda próba (także ponowienie) liczy się do limitu zapytań
+        for attempt, delay in enumerate((0, 5)):
             if delay:
                 await asyncio.sleep(delay)
+            self._take_slot()
             try:
                 async with self._session.get(
                     API_BASE_URL,
@@ -132,3 +165,18 @@ class PstrykApi:
             }
         )
         return parse_pricing(payload)
+
+    async def async_get_daily_usage(
+        self, window_start: datetime, window_end: datetime, tz: tzinfo
+    ) -> list[DayUsage]:
+        """Dobowe zużycie, oddanie i koszty z licznika."""
+        payload = await self._get(
+            {
+                "metrics": "meter_values,cost",
+                "resolution": "day",
+                "for_tz": "Europe/Warsaw",
+                "window_start": _iso_utc(window_start),
+                "window_end": _iso_utc(window_end),
+            }
+        )
+        return parse_daily_usage(payload, tz)

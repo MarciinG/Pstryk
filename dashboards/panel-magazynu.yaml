@@ -1,0 +1,40 @@
+# Karta: stan i sterowanie magazynem (wbudowane karty HA)
+type: vertical-stack
+cards:
+  - type: entities
+    title: Magazyn energii
+    entities:
+      - entity: sensor.pstryk_battery_mode
+        secondary_info: last-changed
+      - type: attribute
+        entity: sensor.pstryk_battery_mode
+        attribute: reason
+        name: Dlaczego
+      - entity: switch.pstryk_automatic_control
+      - entity: select.pstryk_mode_override
+      - entity: sensor.pstryk_next_charge
+      - entity: sensor.pstryk_next_discharge
+  - type: glance
+    title: Ceny
+    entities:
+      - entity: sensor.pstryk_buy_price
+        name: Teraz
+      - entity: sensor.pstryk_next_buy_price
+        name: Za godzinę
+      - entity: sensor.pstryk_today_min_price
+        name: Min dziś
+      - entity: sensor.pstryk_today_max_price
+        name: Max dziś
+      - entity: sensor.pstryk_tomorrow_avg_price
+        name: Śr. jutro
+  - type: glance
+    title: Zużycie i koszty
+    entities:
+      - entity: sensor.pstryk_consumption_today
+        name: kWh dziś
+      - entity: sensor.pstryk_cost_today
+        name: Koszt dziś
+      - entity: sensor.pstryk_cost_month
+        name: Koszt miesiąc
+      - entity: sensor.pstryk_avg_price_paid_month
+        name: Śr. cena

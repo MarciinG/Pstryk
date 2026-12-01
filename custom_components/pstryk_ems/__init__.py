@@ -8,7 +8,13 @@ from homeassistant.core import HomeAssistant
 
 from .coordinator import PstrykCoordinator
 
-PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
+PLATFORMS: list[Platform] = [
+    Platform.SENSOR,
+    Platform.BINARY_SENSOR,
+    Platform.SWITCH,
+    Platform.SELECT,
+    Platform.BUTTON,
+]
 
 type PstrykConfigEntry = ConfigEntry[PstrykCoordinator]
 
@@ -16,6 +22,7 @@ type PstrykConfigEntry = ConfigEntry[PstrykCoordinator]
 async def async_setup_entry(hass: HomeAssistant, entry: PstrykConfigEntry) -> bool:
     """Konfiguracja wpisu integracji."""
     coordinator = PstrykCoordinator(hass, entry)
+    await coordinator.async_load()
     await coordinator.async_config_entry_first_refresh()
     coordinator.async_setup_listeners()
     entry.runtime_data = coordinator
@@ -30,4 +37,5 @@ async def _async_reload(hass: HomeAssistant, entry: PstrykConfigEntry) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: PstrykConfigEntry) -> bool:
     """Usunięcie wpisu integracji."""
+    await entry.runtime_data.async_flush()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

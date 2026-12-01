@@ -20,10 +20,10 @@ dla Twojego falownika.
 
 ## Instalacja
 
-**HACS (zalecane):** HACS → menu ⋮ → *Niestandardowe repozytoria* → wklej
-`https://github.com/MarciinG/Pstryk`, typ *Integracja* → *Dodaj*. Następnie wyszukaj
-*Pstryk Energy Manager* → *Pobierz* → restart Home Assistanta. Nowe wersje pojawią się
-w HACS jako aktualizacje.
+**Katalog społeczności (Home Assistant 2026.11+, zalecane):** Ustawienia → Katalog
+społeczności → *Dodaj z linku* → wklej `https://github.com/MarciinG/Pstryk`, typ
+*Integracja*. Następnie *Pobierz* → restart Home Assistanta. Nowe wersje pojawią się
+jako aktualizacje.
 
 **Ręcznie:** pobierz ZIP z wydania na GitHubie, skopiuj `custom_components/pstryk_ems`
 do `config/custom_components/` i zrestartuj HA.
@@ -129,17 +129,62 @@ i tak doładuje go z sieci za 0,45 zł.
 
 ## Encje
 
+### Magazyn energii
+
 | Encja | Opis |
 |---|---|
-| `sensor.pstryk_battery_mode` | tryb: `charge` / `battery` / `hold` / `auto`; atrybuty: `reason` (dlaczego), `schedule` (plan na kolejne godziny), progi, `next_charge_start`, `next_discharge_start` |
-| `sensor.pstryk_buy_price` | bieżąca cena zakupu (zł/kWh brutto); atrybuty `today`, `tomorrow` (listy cen godzinowych), `today_min/max/avg` |
+| `sensor.pstryk_battery_mode` | tryb: `charge` / `battery` / `hold` / `auto`; atrybuty: `reason` (dlaczego), `planned_mode` (co wylicza plan), `manual_override`, `schedule` (plan na kolejne godziny), progi, dane PV |
+| `select.pstryk_mode_override` | **tryb ręczny**: `plan` (automatycznie) albo wymuszenie `charge` / `battery` / `hold` / `auto`. Ochrona minimalnego SoC działa także w trybie ręcznym |
+| `switch.pstryk_automatic_control` | włącza/wyłącza wykonywanie trybu przez blueprint (wskaż go w blueprincie) |
+| `sensor.pstryk_next_charge`, `sensor.pstryk_next_discharge` | kiedy najbliższe ładowanie z sieci / zasilanie z magazynu |
+| `binary_sensor.pstryk_charge_from_grid`, `binary_sensor.pstryk_use_battery` | wygodne „przełączniki” do własnych automatyzacji |
+
+### Ceny
+
+| Encja | Opis |
+|---|---|
+| `sensor.pstryk_buy_price` | bieżąca cena zakupu (zł/kWh brutto); atrybuty: `today`, `tomorrow` (ceny godzinowe), składniki ceny (`price_net`, `tge_price`, `distribution`, `service_fee`, `vat`, `excise`), `hour_rank_today` |
 | `sensor.pstryk_sell_price` | bieżąca cena sprzedaży (prosument) |
 | `sensor.pstryk_next_buy_price` | cena w następnej godzinie |
+| `sensor.pstryk_next_price_change` | kiedy zmieni się cena; atrybuty `new_price`, `delta` |
 | `sensor.pstryk_today_min_price`, `_max_`, `_avg_` | statystyki dnia |
-| `sensor.pstryk_next_charge`, `sensor.pstryk_next_discharge` | kiedy najbliższe ładowanie / rozładowanie |
+| `sensor.pstryk_remaining_avg_price` | średnia cena do końca dnia |
+| `sensor.pstryk_tomorrow_avg_price`, `_min_`, `_max_` | statystyki jutra (po publikacji ok. 13–14) |
+| `sensor.pstryk_cheapest_window_price`, `sensor.pstryk_cheapest_window_start` | najtańsze okno N godzin (opcja, domyślnie 3 h) – do prania, zmywarki, ładowania auta |
 | `binary_sensor.pstryk_cheap_now`, `binary_sensor.pstryk_expensive_now` | czy teraz tanio / drogo |
-| `binary_sensor.pstryk_charge_from_grid`, `binary_sensor.pstryk_use_battery` | wygodne „przełączniki” do własnych automatyzacji |
-| `binary_sensor.pstryk_tomorrow_available` | czy są już ceny na jutro |
+| `binary_sensor.pstryk_tomorrow_available` | czy są już ceny na jutro (wyzwalacz do powiadomień) |
+
+### Licznik i koszty (z rozliczenia Pstryka, odświeżane co godzinę)
+
+| Encja | Opis |
+|---|---|
+| `sensor.pstryk_consumption_today` | zużycie z sieci dziś (kWh) – **do panelu Energia** jako „Zużycie z sieci” |
+| `sensor.pstryk_consumption_yesterday`, `_month` | zużycie wczoraj / w tym miesiącu |
+| `sensor.pstryk_cost_today`, `_yesterday`, `_month` | koszt brutto z dystrybucją i podatkami; `cost_month` ma atrybuty `forecast` (prognoza na miesiąc), `daily` |
+| `sensor.pstryk_avg_price_paid_month` | średnia faktycznie zapłacona cena w tym miesiącu (zł/kWh) |
+| `sensor.pstryk_export_today`, `_month`, `sensor.pstryk_export_value_month` | energia oddana do sieci – domyślnie wyłączone, włącz, jeśli oddajesz |
+
+**Panel Energia:** Ustawienia → Pulpity → Energia → Zużycie z sieci → `sensor.pstryk_consumption_today`,
+koszt: „Użyj encji z aktualną ceną” → `sensor.pstryk_buy_price`.
+
+### Diagnostyka
+
+| Encja | Opis |
+|---|---|
+| `button.pstryk_refresh_prices` | ręczne pobranie cen (gdy pozwala limit API) |
+| `sensor.pstryk_last_price_update` | kiedy ostatnio pobrano ceny |
+| `sensor.pstryk_api_requests` | zapytania do API w ostatniej godzinie (limit 3) |
+
+Diagnostykę do zgłoszenia błędu pobierzesz w: Urządzenia → Pstryk → ⋮ → *Pobierz diagnostykę*
+(klucz API jest ukryty).
+
+### Limit API
+
+Regulamin API Pstryka pozwala na **3 zapytania na godzinę**. Integracja:
+- nigdy nie wysyła więcej niż 3 zapytań w ciągu godziny (licznik przetrwa restart);
+- zapamiętuje ceny i dane licznika, więc restart HA nie zużywa zapytań;
+- ceny mają pierwszeństwo – dane licznika pobiera tylko, gdy zostaje zapas na ceny;
+- ceny na jutro sprawdza od 13:00 co 30 minut, aż się pojawią.
 
 ## Wybór falownika pod tę integrację
 
@@ -200,22 +245,20 @@ Jeśli wolisz pisać automatyzacje samodzielnie, wystarczy wyzwalacz na zmianę 
 `sensor.pstryk_battery_mode` albo na `binary_sensor.pstryk_charge_from_grid` /
 `binary_sensor.pstryk_use_battery`.
 
-## Wykres cen (ApexCharts card)
+## Gotowe karty
 
-```yaml
-type: custom:apexcharts-card
-graph_span: 48h
-span: { start: day }
-now: { show: true, label: Teraz }
-header: { show: true, title: Ceny Pstryk, show_states: true }
-series:
-  - entity: sensor.pstryk_buy_price
-    name: Zakup
-    type: column
-    data_generator: |
-      return [...entity.attributes.today, ...entity.attributes.tomorrow]
-        .map(p => [new Date(p.start).getTime(), p.price]);
-```
+W katalogu [`dashboards/`](dashboards/):
+- `ceny-i-plan.yaml` – wykres cen na 48 h z zaznaczonymi godzinami ładowania i zasilania z magazynu
+  (wymaga karty *apexcharts-card* z katalogu społeczności);
+- `panel-magazynu.yaml` – tryb, przyczyna, sterowanie ręczne, ceny, zużycie i koszty (wbudowane karty).
+
+Panel → Edytuj → Dodaj kartę → *Ręcznie* → wklej zawartość pliku.
+
+## Czego integracja świadomie nie robi
+
+- Publikacji cen przez MQTT dla EVCC/Loxone i 7-dniowej prognozy cen – to zakres
+  [pstryk-ai](https://github.com/piotr-siedlak/pstryk-ai).
+- Analizy taryf G12/G12W (godziny szczytu dystrybucji).
 
 ## Testy
 

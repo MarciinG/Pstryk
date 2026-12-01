@@ -1,0 +1,46 @@
+# Karta: ceny na dziś i jutro + plan pracy magazynu
+# Wymaga karty apexcharts-card (katalog społeczności → Dashboard).
+type: custom:apexcharts-card
+graph_span: 48h
+span:
+  start: day
+now:
+  show: true
+  label: Teraz
+header:
+  show: true
+  title: Ceny Pstryk i plan magazynu
+  show_states: true
+  colorize_states: true
+yaxis:
+  - id: price
+    decimals: 2
+    apex_config:
+      title: { text: zł/kWh }
+series:
+  - entity: sensor.pstryk_buy_price
+    name: Cena zakupu
+    yaxis_id: price
+    type: column
+    float_precision: 2
+    data_generator: |
+      return [...entity.attributes.today, ...entity.attributes.tomorrow]
+        .map(p => [new Date(p.start).getTime(), p.price]);
+  - entity: sensor.pstryk_battery_mode
+    name: Ładowanie z sieci
+    yaxis_id: price
+    type: column
+    color: "#2e7d32"
+    show: { in_header: false }
+    data_generator: |
+      return entity.attributes.schedule
+        .map(s => [new Date(s.start).getTime(), s.mode === 'charge' ? s.price : null]);
+  - entity: sensor.pstryk_battery_mode
+    name: Zasilanie z magazynu
+    yaxis_id: price
+    type: column
+    color: "#c62828"
+    show: { in_header: false }
+    data_generator: |
+      return entity.attributes.schedule
+        .map(s => [new Date(s.start).getTime(), s.mode === 'battery' ? s.price : null]);

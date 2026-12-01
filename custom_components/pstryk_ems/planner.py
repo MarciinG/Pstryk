@@ -51,6 +51,13 @@ class PriceSlot:
     sell: float | None = None
     is_cheap: bool = False
     is_expensive: bool = False
+    # Składniki ceny (informacyjnie, PLN/kWh)
+    net: float | None = field(default=None, compare=False)
+    tge: float | None = field(default=None, compare=False)
+    dist: float | None = field(default=None, compare=False)
+    service: float | None = field(default=None, compare=False)
+    vat: float | None = field(default=None, compare=False)
+    excise: float | None = field(default=None, compare=False)
 
     @property
     def hours(self) -> float:
@@ -443,3 +450,75 @@ def make_plan(
 
 def _unit() -> str:
     return "zł/kWh"
+
+
+_OVERRIDE_NAMES = {
+    Mode.CHARGE: "ładowanie z sieci",
+    Mode.BATTERY: "zasilanie z magazynu",
+    Mode.HOLD: "magazyn czeka",
+    Mode.AUTO: "praca automatyczna",
+}
+
+
+def apply_override(
+    plan: Plan,
+    override: str | None,
+    soc: float | None,
+    cfg: PlannerConfig,
+    discharge_locked: bool = False,
+) -> Plan:
+    """Nakłada ręcznie wybrany tryb na plan, zachowując zabezpieczenia SoC."""
+    if not override or override == "plan":
+        return plan
+    try:
+        mode = Mode(override)
+    except ValueError:
+        return plan
+    soc_txt = f" (SoC {soc:.0f}%)" if soc is not None else ""
+    reason = f"Tryb ręczny: {_OVERRIDE_NAMES[mode]}{soc_txt}"
+    if mode == Mode.BATTERY and (
+        soc is None or soc <= cfg.min_soc or discharge_locked
+    ):
+        mode = Mode.HOLD
+        reason = (
+            "Tryb ręczny: zasilanie z magazynu zablokowane – "
+            f"SoC poniżej minimum lub brak odczytu{soc_txt}"
+        )
+    elif mode == Mode.CHARGE and soc is not None and soc >= cfg.max_soc:
+        mode = Mode.HOLD
+        reason = f"Tryb ręczny: magazyn pełny{soc_txt}"
+    return Plan(
+        mode=mode,
+        reason=reason,
+        current=plan.current,
+        cheap_threshold=plan.cheap_threshold,
+        expensive_threshold=plan.expensive_threshold,
+        target_price=plan.target_price,
+        pv_to_battery_kwh=plan.pv_to_battery_kwh,
+        pv_overflow_kwh=plan.pv_overflow_kwh,
+        charge_slots=plan.charge_slots,
+        discharge_slots=plan.discharge_slots,
+        schedule=plan.schedule,
+    )
+
+
+def cheapest_window(
+    slots: list[PriceSlot], now: datetime, hours: int
+) -> tuple[list[PriceSlot], float] | None:
+    """Najtańsze ciągłe okno `hours` godzin z przyszłych, opublikowanych cen."""
+    future = [s for s in sorted(slots, key=lambda s: s.start) if s.buy is not None and s.end > now]
+    best: tuple[list[PriceSlot], float] | None = None
+    for i in range(len(future)):
+        window = [future[i]]
+        for s in future[i + 1 :]:
+            if sum(w.hours for w in window) >= hours - 1e-9:
+                break
+            if s.start != window[-1].end:
+                break
+            window.append(s)
+        if sum(w.hours for w in window) < hours - 1e-9:
+            continue
+        total = sum(w.buy * w.hours for w in window) / sum(w.hours for w in window)
+        if best is None or total < best[1]:
+            best = (window, total)
+    return best

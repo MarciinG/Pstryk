@@ -56,7 +56,8 @@
           "pv_forecast_today_entity": "PV forecast – remaining today (kWh)",
           "pv_forecast_tomorrow_entity": "PV forecast – tomorrow (kWh)",
           "pv_battery_share": "Share of PV forecast that reaches the battery",
-          "export_allowed": "PV surplus can be exported to the grid"
+          "export_allowed": "PV surplus can be exported to the grid",
+          "window_hours": "Cheapest window length"
         },
         "data_description": {
           "soc_entity": "Recommended. Without a SoC reading the battery is never used to power the house.",
@@ -67,7 +68,8 @@
           "pv_power_entity": "While panels produce, the battery is not charged from the grid (except at negative prices).",
           "pv_forecast_today_entity": "E.g. Forecast.Solar or Solcast. Avoids buying grid energy that the panels will provide before the evening peak.",
           "pv_battery_share": "The rest covers the house load. Lower in winter, higher in summer.",
-          "export_allowed": "Turn off for zero-export installations. The battery is then emptied in mid-price hours before a sunny day to make room for PV."
+          "export_allowed": "Turn off for zero-export installations. The battery is then emptied in mid-price hours before a sunny day to make room for PV.",
+          "window_hours": "For the cheapest-window sensor – e.g. washing machine, dishwasher, EV."
         }
       }
     },
@@ -126,6 +128,63 @@
       },
       "next_discharge": {
         "name": "Next battery discharge"
+      },
+      "tomorrow_avg_price": {
+        "name": "Tomorrow average price"
+      },
+      "tomorrow_min_price": {
+        "name": "Tomorrow min price"
+      },
+      "tomorrow_max_price": {
+        "name": "Tomorrow max price"
+      },
+      "remaining_avg_price": {
+        "name": "Average price for rest of day"
+      },
+      "cheapest_window_price": {
+        "name": "Cheapest window average price"
+      },
+      "cheapest_window_start": {
+        "name": "Cheapest window start"
+      },
+      "next_price_change": {
+        "name": "Next price change"
+      },
+      "consumption_today": {
+        "name": "Consumption today"
+      },
+      "consumption_yesterday": {
+        "name": "Consumption yesterday"
+      },
+      "consumption_month": {
+        "name": "Consumption this month"
+      },
+      "export_today": {
+        "name": "Exported today"
+      },
+      "export_month": {
+        "name": "Exported this month"
+      },
+      "cost_today": {
+        "name": "Energy cost today"
+      },
+      "cost_yesterday": {
+        "name": "Energy cost yesterday"
+      },
+      "cost_month": {
+        "name": "Energy cost this month"
+      },
+      "export_value_month": {
+        "name": "Exported energy value this month"
+      },
+      "avg_price_paid_month": {
+        "name": "Average price paid this month"
+      },
+      "last_price_update": {
+        "name": "Last price update"
+      },
+      "api_requests": {
+        "name": "API requests in last hour"
       }
     },
     "binary_sensor": {
@@ -143,6 +202,28 @@
       },
       "tomorrow_available": {
         "name": "Tomorrow prices available"
+      }
+    },
+    "switch": {
+      "automatic_control": {
+        "name": "Automatic battery control"
+      }
+    },
+    "select": {
+      "mode_override": {
+        "name": "Battery manual mode",
+        "state": {
+          "plan": "Follow plan (automatic)",
+          "charge": "Force grid charging",
+          "battery": "Force battery power",
+          "hold": "Hold battery",
+          "auto": "Normal inverter operation"
+        }
+      }
+    },
+    "button": {
+      "refresh_prices": {
+        "name": "Refresh prices"
       }
     }
   }

@@ -7,6 +7,8 @@ MANUFACTURER = "Pstryk"
 
 API_BASE_URL = "https://api.pstryk.pl/integrations/meter-data/unified-metrics/"
 API_TIMEOUT = 30
+# Regulamin API Pstryk: maksymalnie 3 zapytania na godzinę
+API_MAX_REQUESTS_PER_HOUR = 3
 
 PRICE_UNIT = "PLN/kWh"
 
@@ -34,6 +36,7 @@ CONF_PV_FORECAST_TOMORROW_ENTITY = "pv_forecast_tomorrow_entity"
 CONF_PV_MIN_POWER_KW = "pv_min_power_kw"
 CONF_PV_BATTERY_SHARE = "pv_battery_share"
 CONF_EXPORT_ALLOWED = "export_allowed"
+CONF_WINDOW_HOURS = "window_hours"
 
 # Sposoby wyznaczania progów taniej/drogiej energii
 THRESHOLD_FLAGS = "flags"  # flagi is_cheap / is_expensive od Pstryka
@@ -67,6 +70,7 @@ DEFAULT_OPTIONS: dict = {
     CONF_PV_MIN_POWER_KW: 0.3,
     CONF_PV_BATTERY_SHARE: 50,
     CONF_EXPORT_ALLOWED: True,
+    CONF_WINDOW_HOURS: 3,
 }
 
 ENTITY_OPTIONS = (
@@ -83,4 +87,12 @@ TOMORROW_PRICES_HOUR = 13
 # Maksymalny wiek danych, po którym i tak odświeżamy ceny (korekty po stronie Pstryka)
 MAX_DATA_AGE_HOURS = 6
 # Minimalny odstęp między zapytaniami do API (ochrona przed limitami)
-MIN_FETCH_INTERVAL_MINUTES = 20
+MIN_FETCH_INTERVAL_MINUTES = 30
+# Jak często pobierać dane z licznika (zużycie, koszty)
+USAGE_INTERVAL_MINUTES = 60
+
+# Ręczne sterowanie trybem magazynu
+OVERRIDE_PLAN = "plan"
+OVERRIDE_OPTIONS = [OVERRIDE_PLAN, "charge", "battery", "hold", "auto"]
+
+STORAGE_VERSION = 1

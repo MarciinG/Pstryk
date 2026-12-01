@@ -28,7 +28,7 @@ blueprint:
     enable_entity:
       name: Przełącznik automatyki (opcjonalny)
       description: >
-        Np. input_boolean. Gdy jest wyłączony, automatyzacja nic nie zmienia
+        Zalecany: switch.pstryk_automatic_control z integracji. Gdy jest wyłączony, automatyzacja nic nie zmienia
         (przydatne do ręcznego sterowania). Zostaw puste, by działała zawsze.
       default: ""
       selector:

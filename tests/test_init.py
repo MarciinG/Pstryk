@@ -3,14 +3,12 @@
 from datetime import timedelta
 
 from freezegun.api import FrozenDateTimeFactory
-import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
 )
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.util import dt as dt_util
 
@@ -31,16 +29,15 @@ DAY = [0.40, 0.35, 0.30, 0.32, 0.38, 0.55, 0.90, 1.20, 1.10, 0.70,
        1.10, 0.80, 0.60, 0.45]
 
 
-@pytest.fixture
-async def warsaw(hass: HomeAssistant):
-    await hass.config.async_set_time_zone("Europe/Warsaw")
-
-
 def _mock_api(aioclient_mock, freezer, local_hour):
     freezer.move_to("2026-12-01T00:00:00+01:00")
     start = dt_util.start_of_local_day()
     aioclient_mock.get(API_BASE_URL, json=api_payload(DAY * 2, start=start))
     freezer.move_to(f"2026-12-01T{local_hour:02d}:10:00+01:00")
+
+
+def _calls(aioclient_mock, metrics="pricing"):
+    return sum(1 for c in aioclient_mock.mock_calls if c[1].query.get("metrics") == metrics)
 
 
 async def _setup(hass, options=None):
@@ -60,7 +57,8 @@ async def test_setup_and_sensors(hass, warsaw, aioclient_mock, freezer):
     _mock_api(aioclient_mock, freezer, 2)
     entry = await _setup(hass)
     assert entry.state is ConfigEntryState.LOADED
-    assert aioclient_mock.call_count == 1
+    assert _calls(aioclient_mock) == 1
+    assert _calls(aioclient_mock, "meter_values,cost") == 1
     _, url, _, headers = aioclient_mock.mock_calls[0]
     assert headers["Authorization"] == "secret-key-123456"
     assert url.query["metrics"] == "pricing"
@@ -95,8 +93,8 @@ async def test_mode_changes_with_time_and_soc(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("sensor.pstryk_battery_mode").state == "charge"
-    # Ceny już były w pamięci – bez dodatkowych zapytań do API
-    assert aioclient_mock.call_count == 1
+    # Ceny już były w pamięci – bez dodatkowych zapytań o ceny
+    assert _calls(aioclient_mock) == 1
 
 
 async def test_auth_error_starts_reauth(hass, warsaw, aioclient_mock, freezer):

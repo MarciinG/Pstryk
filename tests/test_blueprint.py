@@ -6,12 +6,12 @@ import shutil
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from .test_init import _mock_api, _setup, warsaw  # noqa: F401
+from .test_init import _mock_api, _setup
 
 BP = Path(__file__).parent.parent / "blueprints/automation/pstryk_ems/battery_control.yaml"
 
 
-async def test_blueprint_runs_actions(hass: HomeAssistant, warsaw, aioclient_mock, freezer):  # noqa: F811
+async def test_blueprint_runs_actions(hass: HomeAssistant, warsaw, aioclient_mock, freezer):
     dest = Path(hass.config.path("blueprints/automation/pstryk_ems"))
     dest.mkdir(parents=True, exist_ok=True)
     shutil.copy(BP, dest / "battery_control.yaml")

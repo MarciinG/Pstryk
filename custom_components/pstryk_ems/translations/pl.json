@@ -56,7 +56,8 @@
           "pv_forecast_today_entity": "Prognoza PV – pozostało dziś (kWh)",
           "pv_forecast_tomorrow_entity": "Prognoza PV – jutro (kWh)",
           "pv_battery_share": "Jaka część prognozy PV trafi do magazynu",
-          "export_allowed": "Mogę oddawać nadwyżkę PV do sieci"
+          "export_allowed": "Mogę oddawać nadwyżkę PV do sieci",
+          "window_hours": "Długość najtańszego okna"
         },
         "data_description": {
           "soc_entity": "Zalecany. Bez odczytu SoC integracja nie pozwoli zasilać domu z magazynu.",
@@ -67,7 +68,8 @@
           "pv_power_entity": "Gdy panele produkują, magazyn nie jest ładowany z sieci (wyjątek: ujemna cena).",
           "pv_forecast_today_entity": "Np. z integracji Forecast.Solar lub Solcast. Pozwala nie kupować w nocy energii, którą dadzą panele przed wieczornym szczytem.",
           "pv_battery_share": "Reszta produkcji pokrywa bieżące zużycie domu. Zimą ustaw mniej, latem więcej.",
-          "export_allowed": "Wyłącz, jeśli nie masz umowy prosumenckiej / falownik ma blokadę eksportu. Wtedy przed słonecznym dniem magazyn jest opróżniany w godzinach pośrednich, żeby zmieścić produkcję z paneli."
+          "export_allowed": "Wyłącz, jeśli nie masz umowy prosumenckiej / falownik ma blokadę eksportu. Wtedy przed słonecznym dniem magazyn jest opróżniany w godzinach pośrednich, żeby zmieścić produkcję z paneli.",
+          "window_hours": "Do czujnika najtańszego okna – np. pranie, zmywarka, ładowanie auta."
         }
       }
     },
@@ -126,6 +128,63 @@
       },
       "next_discharge": {
         "name": "Następne zasilanie z magazynu"
+      },
+      "tomorrow_avg_price": {
+        "name": "Średnia cena jutro"
+      },
+      "tomorrow_min_price": {
+        "name": "Najniższa cena jutro"
+      },
+      "tomorrow_max_price": {
+        "name": "Najwyższa cena jutro"
+      },
+      "remaining_avg_price": {
+        "name": "Średnia cena do końca dnia"
+      },
+      "cheapest_window_price": {
+        "name": "Najtańsze okno – średnia cena"
+      },
+      "cheapest_window_start": {
+        "name": "Najtańsze okno – początek"
+      },
+      "next_price_change": {
+        "name": "Następna zmiana ceny"
+      },
+      "consumption_today": {
+        "name": "Zużycie dziś"
+      },
+      "consumption_yesterday": {
+        "name": "Zużycie wczoraj"
+      },
+      "consumption_month": {
+        "name": "Zużycie w tym miesiącu"
+      },
+      "export_today": {
+        "name": "Oddane do sieci dziś"
+      },
+      "export_month": {
+        "name": "Oddane do sieci w tym miesiącu"
+      },
+      "cost_today": {
+        "name": "Koszt energii dziś"
+      },
+      "cost_yesterday": {
+        "name": "Koszt energii wczoraj"
+      },
+      "cost_month": {
+        "name": "Koszt energii w tym miesiącu"
+      },
+      "export_value_month": {
+        "name": "Wartość energii oddanej w tym miesiącu"
+      },
+      "avg_price_paid_month": {
+        "name": "Średnia zapłacona cena w tym miesiącu"
+      },
+      "last_price_update": {
+        "name": "Ostatnie pobranie cen"
+      },
+      "api_requests": {
+        "name": "Zapytania do API w ostatniej godzinie"
       }
     },
     "binary_sensor": {
@@ -143,6 +202,28 @@
       },
       "tomorrow_available": {
         "name": "Ceny na jutro dostępne"
+      }
+    },
+    "switch": {
+      "automatic_control": {
+        "name": "Automatyczne sterowanie magazynem"
+      }
+    },
+    "select": {
+      "mode_override": {
+        "name": "Tryb ręczny magazynu",
+        "state": {
+          "plan": "Według planu (automatycznie)",
+          "charge": "Wymuś ładowanie z sieci",
+          "battery": "Wymuś zasilanie z magazynu",
+          "hold": "Wstrzymaj magazyn",
+          "auto": "Normalna praca falownika"
+        }
+      }
+    },
+    "button": {
+      "refresh_prices": {
+        "name": "Odśwież ceny"
       }
     }
   }

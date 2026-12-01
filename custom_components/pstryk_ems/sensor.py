@@ -12,6 +12,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.const import EntityCategory, UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -20,7 +21,7 @@ from . import PstrykConfigEntry
 from .const import PRICE_UNIT
 from .coordinator import PstrykData
 from .entity import PstrykEntity
-from .planner import Mode, PriceSlot
+from .planner import Mode, PriceSlot, cheapest_window
 
 
 def _iso(slot: PriceSlot) -> str:
@@ -68,10 +69,69 @@ class PstrykSensorDescription(SensorEntityDescription):
     attrs_fn: Callable[[PstrykData], dict[str, Any]] | None = None
 
 
+def _components(slot: PriceSlot | None) -> dict[str, Any]:
+    if slot is None:
+        return {}
+    return {
+        "price_net": _round(slot.net),
+        "tge_price": _round(slot.tge),
+        "distribution": _round(slot.dist),
+        "service_fee": _round(slot.service),
+        "vat": _round(slot.vat),
+        "excise": _round(slot.excise),
+    }
+
+
+def _hour_rank(d: PstrykData) -> int | None:
+    cur = _current(d)
+    if cur is None or cur.buy is None:
+        return None
+    return 1 + sum(1 for s in d.slots_for_day(0) if s.buy < cur.buy)
+
+
+def _day_stats(slots: list[PriceSlot]) -> dict[str, Any]:
+    if not slots:
+        return {"min": None, "max": None, "min_hour": None, "max_hour": None}
+    lo = min(slots, key=lambda s: s.buy)
+    hi = max(slots, key=lambda s: s.buy)
+    return {
+        "min": _round(lo.buy),
+        "max": _round(hi.buy),
+        "min_hour": _iso(lo),
+        "max_hour": _iso(hi),
+    }
+
+
+def _avg(slots: list[PriceSlot]) -> float | None:
+    vals = [s.buy for s in slots if s.buy is not None]
+    return _round(sum(vals) / len(vals)) if vals else None
+
+
+def _remaining_today(d: PstrykData) -> list[PriceSlot]:
+    now = dt_util.utcnow()
+    return [s for s in d.slots_for_day(0) if s.end > now]
+
+
+def _next_change(d: PstrykData) -> PriceSlot | None:
+    cur = _current(d)
+    if cur is None:
+        return None
+    for s in d.slots:
+        if s.start >= cur.end and s.buy is not None and round(s.buy, 4) != round(cur.buy, 4):
+            return s
+    return None
+
+
+def _window(d: PstrykData):
+    return cheapest_window(d.slots, dt_util.utcnow(), d.window_hours)
+
+
 def _buy_attrs(d: PstrykData) -> dict[str, Any]:
     nxt = _next(d)
     today = _today_buy(d)
     return {
+        **_components(_current(d)),
+        "hour_rank_today": _hour_rank(d),
         "next_price": _round(nxt.buy) if nxt else None,
         "today_min": _round(min(today)) if today else None,
         "today_max": _round(max(today)) if today else None,
@@ -95,6 +155,8 @@ def _mode_attrs(d: PstrykData) -> dict[str, Any]:
     nc, nd = p.next_charge, p.next_discharge
     return {
         "reason": p.reason,
+        "planned_mode": d.planned_mode,
+        "manual_override": d.override,
         "battery_soc": d.soc,
         "pv_power_kw": None if d.pv.power_kw is None else round(d.pv.power_kw, 1),
         "pv_producing": d.pv.producing,
@@ -114,6 +176,29 @@ def _mode_attrs(d: PstrykData) -> dict[str, Any]:
             {"start": _iso(s), "price": _round(s.buy), "mode": m.value}
             for s, m in p.schedule
         ],
+    }
+
+
+def _usage(d: PstrykData, fn: Callable[[Any], Any]) -> Any:
+    return fn(d.usage) if d.usage is not None else None
+
+
+def _day_val(day, attr: str) -> float | None:
+    return None if day is None else round(getattr(day, attr), 3)
+
+
+def _month_cost_attrs(d: PstrykData) -> dict[str, Any]:
+    if d.usage is None:
+        return {}
+    u = d.usage
+    return {
+        "forecast": None if u.month_cost_forecast is None else round(u.month_cost_forecast, 2),
+        "avg_price_paid": _round(u.month_avg_price),
+        "daily": [
+            {"day": x.day.isoformat(), "cost": round(x.cost, 2), "kwh": round(x.import_kwh, 3)}
+            for x in u.month_days
+        ],
+        "last_update": d.last_usage_fetch.isoformat() if d.last_usage_fetch else None,
     }
 
 
@@ -175,6 +260,143 @@ SENSORS: tuple[PstrykSensorDescription, ...] = (
         icon="mdi:battery-arrow-down",
         value_fn=lambda d: n.start if (n := d.plan.next_discharge) else None,
     ),
+    _price_sensor(
+        "tomorrow_avg_price",
+        value_fn=lambda d: _avg(d.slots_for_day(1)),
+        attrs_fn=lambda d: _day_stats(d.slots_for_day(1)),
+    ),
+    _price_sensor(
+        "tomorrow_min_price",
+        value_fn=lambda d: _day_stats(d.slots_for_day(1))["min"],
+    ),
+    _price_sensor(
+        "tomorrow_max_price",
+        value_fn=lambda d: _day_stats(d.slots_for_day(1))["max"],
+    ),
+    _price_sensor(
+        "remaining_avg_price",
+        value_fn=lambda d: _avg(_remaining_today(d)),
+    ),
+    _price_sensor(
+        "cheapest_window_price",
+        value_fn=lambda d: _round(w[1]) if (w := _window(d)) else None,
+        attrs_fn=lambda d: (
+            {
+                "start": _iso(w[0][0]),
+                "end": dt_util.as_local(w[0][-1].end).isoformat(),
+                "hours": d.window_hours,
+            }
+            if (w := _window(d))
+            else {"hours": d.window_hours}
+        ),
+    ),
+    PstrykSensorDescription(
+        key="cheapest_window_start",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:clock-start",
+        value_fn=lambda d: w[0][0].start if (w := _window(d)) else None,
+    ),
+    PstrykSensorDescription(
+        key="next_price_change",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:swap-vertical",
+        value_fn=lambda d: n.start if (n := _next_change(d)) else None,
+        attrs_fn=lambda d: (
+            {"new_price": _round(n.buy), "delta": _round(n.buy - c.buy)}
+            if (n := _next_change(d)) and (c := _current(d))
+            else {}
+        ),
+    ),
+    # ---------------- Licznik: zużycie i koszty ----------------
+    PstrykSensorDescription(
+        key="consumption_today",
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        value_fn=lambda d: _usage(d, lambda u: _day_val(u.today, "import_kwh") or 0.0),
+    ),
+    PstrykSensorDescription(
+        key="consumption_yesterday",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        value_fn=lambda d: _usage(d, lambda u: _day_val(u.yesterday, "import_kwh")),
+    ),
+    PstrykSensorDescription(
+        key="consumption_month",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=1,
+        value_fn=lambda d: _usage(d, lambda u: round(u.month_import_kwh, 3)),
+    ),
+    PstrykSensorDescription(
+        key="export_today",
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        entity_registry_enabled_default=False,
+        value_fn=lambda d: _usage(d, lambda u: _day_val(u.today, "export_kwh") or 0.0),
+    ),
+    PstrykSensorDescription(
+        key="export_month",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=1,
+        entity_registry_enabled_default=False,
+        value_fn=lambda d: _usage(d, lambda u: round(u.month_export_kwh, 3)),
+    ),
+    PstrykSensorDescription(
+        key="cost_today",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="PLN",
+        suggested_display_precision=2,
+        value_fn=lambda d: _usage(d, lambda u: _day_val(u.today, "cost") or 0.0),
+    ),
+    PstrykSensorDescription(
+        key="cost_yesterday",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="PLN",
+        suggested_display_precision=2,
+        value_fn=lambda d: _usage(d, lambda u: _day_val(u.yesterday, "cost")),
+    ),
+    PstrykSensorDescription(
+        key="cost_month",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="PLN",
+        suggested_display_precision=2,
+        value_fn=lambda d: _usage(d, lambda u: round(u.month_cost, 2)),
+        attrs_fn=_month_cost_attrs,
+    ),
+    PstrykSensorDescription(
+        key="export_value_month",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="PLN",
+        suggested_display_precision=2,
+        entity_registry_enabled_default=False,
+        value_fn=lambda d: _usage(d, lambda u: round(u.month_export_value, 2)),
+    ),
+    _price_sensor(
+        "avg_price_paid_month",
+        value_fn=lambda d: _usage(d, lambda u: _round(u.month_avg_price)),
+    ),
+    # ---------------- Diagnostyka ----------------
+    PstrykSensorDescription(
+        key="last_price_update",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: d.last_fetch,
+    ),
+    PstrykSensorDescription(
+        key="api_requests",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:api",
+        native_unit_of_measurement="req/h",
+        value_fn=lambda d: d.api_requests_last_hour,
+        attrs_fn=lambda d: {"limit_per_hour": 3},
+    ),
 )
 
 
@@ -194,7 +416,7 @@ class PstrykSensor(PstrykEntity, SensorEntity):
     entity_description: PstrykSensorDescription
     # Duże listy nie trafiają do bazy historii (recorder)
     _unrecorded_attributes = frozenset(
-        {"today", "tomorrow", "schedule", "charge_hours", "discharge_hours"}
+        {"today", "tomorrow", "schedule", "charge_hours", "discharge_hours", "daily"}
     )
 
     def __init__(self, coordinator, description: PstrykSensorDescription) -> None:
