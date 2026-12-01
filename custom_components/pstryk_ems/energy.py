@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any
 
 
@@ -43,6 +43,30 @@ def grid_charge_limit(
     if max_charge_w > 0:
         limit = min(limit, max_charge_w)
     return GridLimit(limit_w=limit, headroom_w=headroom, measured=True)
+
+
+def throttle_limit(
+    published: float | None,
+    published_at: datetime | None,
+    raw: float,
+    now: datetime,
+    step_w: float,
+    interval_min: float,
+) -> float:
+    """Ogranicza liczbę zmian limitu ładowania (każda zmiana = zapis w falowniku).
+
+    Spadek o co najmniej `step_w` – natychmiast (bezpieczeństwo przyłącza).
+    Wzrost o co najmniej `step_w` – nie częściej niż co `interval_min` minut.
+    Mniejsze zmiany są pomijane (zapas bezpieczeństwa pokrywa różnicę).
+    """
+    if published is None or published_at is None:
+        return raw
+    diff = raw - published
+    if diff <= -step_w or (step_w <= 0 and diff < 0):
+        return raw
+    if diff >= max(step_w, 1e-9) and now - published_at >= timedelta(minutes=interval_min):
+        return raw
+    return published
 
 
 def to_amps(value: float | None, unit: str | None, voltage: float) -> float | None:

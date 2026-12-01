@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timezone, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 from enum import StrEnum
 
 from .const import (
@@ -552,5 +552,50 @@ def outage_plan(plan: Plan, soc: float | None) -> Plan:
         pv_overflow_kwh=plan.pv_overflow_kwh,
         charge_slots=[],
         discharge_slots=[],
+        schedule=plan.schedule,
+    )
+
+
+def apply_dwell(
+    plan: Plan,
+    last_mode: Mode | None,
+    last_change: datetime | None,
+    now: datetime,
+    min_minutes: float,
+    soc: float | None,
+    cfg: PlannerConfig,
+    urgent: bool = False,
+) -> Plan:
+    """Minimalny czas między zmianami trybu (ochrona pamięci falownika i przekaźnika).
+
+    Zmiany wymuszone bezpieczeństwem są natychmiastowe: awaria sieci, tryb ręczny,
+    zejście magazynu do minimum podczas rozładowania, pełny magazyn podczas ładowania.
+    """
+    if (
+        min_minutes <= 0
+        or last_mode is None
+        or last_change is None
+        or plan.mode == last_mode
+        or urgent
+        or Mode.OUTAGE in (plan.mode, last_mode)
+        or (last_mode == Mode.BATTERY and (soc is None or soc <= cfg.min_soc))
+        or (last_mode == Mode.CHARGE and soc is not None and soc >= cfg.max_soc)
+    ):
+        return plan
+    elapsed = now - last_change
+    if elapsed >= timedelta(minutes=min_minutes):
+        return plan
+    left = max(1, round((timedelta(minutes=min_minutes) - elapsed).total_seconds() / 60))
+    return Plan(
+        mode=last_mode,
+        reason=f"{plan.reason} – zmiana na „{plan.mode.value}” za {left} min (ochrona falownika)",
+        current=plan.current,
+        cheap_threshold=plan.cheap_threshold,
+        expensive_threshold=plan.expensive_threshold,
+        target_price=plan.target_price,
+        pv_to_battery_kwh=plan.pv_to_battery_kwh,
+        pv_overflow_kwh=plan.pv_overflow_kwh,
+        charge_slots=plan.charge_slots,
+        discharge_slots=plan.discharge_slots,
         schedule=plan.schedule,
     )

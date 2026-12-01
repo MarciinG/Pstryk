@@ -1,0 +1,46 @@
+# Automatyzacja z blueprintu "Pstryk – sterowanie magazynem energii" dla SRNE SPI-H3P.
+# Wklej w: Ustawienia → Automatyzacje → Nowa → ⋮ → Edytuj w YAML
+# (encje zakładają nazwę urządzenia ESPHome "srne" z pliku srne-spi-h3p.yaml).
+alias: Pstryk – magazyn SRNE
+use_blueprint:
+  path: pstryk_ems/battery_control.yaml
+  input:
+    mode_sensor: sensor.pstryk_battery_mode
+    enable_entity: switch.pstryk_automatic_control
+    # TANIO: dom z sieci, magazyn ładuje się z sieci i paneli
+    charge_actions:
+      - action: select.select_option
+        target: { entity_id: select.srne_output_priority }
+        data: { option: "Sieć (UTI)" }
+      - action: select.select_option
+        target: { entity_id: select.srne_charge_priority }
+        data: { option: "Hybryda (PV + sieć)" }
+    # DROGO: dom z paneli i magazynu (sieć dopiero przy SoC ≤ progu SBU)
+    battery_actions:
+      - action: select.select_option
+        target: { entity_id: select.srne_output_priority }
+        data: { option: "SBU" }
+      - action: select.select_option
+        target: { entity_id: select.srne_charge_priority }
+        data: { option: "Tylko PV" }
+    # POŚREDNIO: dom z sieci, magazyn się nie rozładowuje, ładuje się tylko z paneli
+    hold_actions:
+      - action: select.select_option
+        target: { entity_id: select.srne_output_priority }
+        data: { option: "Sieć (UTI)" }
+      - action: select.select_option
+        target: { entity_id: select.srne_charge_priority }
+        data: { option: "Tylko PV" }
+    # Normalna praca wyspowa (gdy w integracji wybierzesz strategię „auto”)
+    auto_actions:
+      - action: select.select_option
+        target: { entity_id: select.srne_output_priority }
+        data: { option: "SBU" }
+      - action: select.select_option
+        target: { entity_id: select.srne_charge_priority }
+        data: { option: "Tylko PV" }
+    # AWARIA: falownik sam zasila dom z magazynu – tu np. wyłącz duże odbiorniki
+    outage_actions: []
+    # Bezpieczny prąd ładowania z sieci (ochrona zabezpieczenia przyłącza)
+    charge_power_entity: number.srne_ac_charge_current
+    charge_power_unit: A

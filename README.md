@@ -67,6 +67,8 @@ Najważniejsze opcje:
 | Liczniki energii domu i sieci | do liczenia oszczędności |
 | Napięcie faz sieci | do wykrywania awarii sieci |
 | Encja ostrzeżenia, rezerwa przy ostrzeżeniu | np. ostrzeżenie burzowe – wtedy magazyn trzyma wyższą rezerwę |
+| Minimalny czas między zmianami trybu | ochrona falownika: mniej zapisów ustawień i przełączeń przekaźnika (dla falowników wyspowych zalecane 30 min; zmiany wymuszone bezpieczeństwem są natychmiastowe) |
+| Minimalna zmiana / odstęp limitu ładowania | prąd ładowania wysyłany do falownika tylko przy zmianie ≥ 250 W; wzrost najwyżej co 5 min, spadek od razu |
 
 ### Panele PV
 
@@ -321,6 +323,12 @@ use_blueprint:
 Jeśli wolisz pisać automatyzacje samodzielnie, wystarczy wyzwalacz na zmianę stanu
 `sensor.pstryk_battery_mode` albo na `binary_sensor.pstryk_charge_from_grid` /
 `binary_sensor.pstryk_use_battery`.
+
+## Gotowe przykłady dla falowników
+
+| Falownik | Katalog |
+|---|---|
+| SRNE SPI-8K/10K/12K-H3P (także all-in-one 4nrgy, Anenji, Tewaycell, BetterESS) | [`examples/srne-spi-h3p`](examples/srne-spi-h3p) – konfiguracja ESPHome (RS485), automatyzacja, ustawienia integracji |
 
 ## Blueprinty
 

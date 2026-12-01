@@ -95,3 +95,41 @@ def test_cycle_cost_blocks_unprofitable_charging():
     # ...ale nie przy koszcie zużycia magazynu 0.55 zł/kWh (0.80 − 0.55 = 0.25 < 0.30)
     plan = make_plan(slots(prices), at(2), 50, PlannerConfig(**base, cycle_cost=0.55))
     assert plan.mode == Mode.HOLD and "różnica" in plan.reason
+
+
+def test_throttle_limit():
+    from datetime import datetime, timedelta, timezone
+
+    from custom_components.pstryk_ems.energy import throttle_limit
+
+    t0 = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+    assert throttle_limit(None, None, 3000, t0, 250, 5) == 3000
+    # Mała zmiana – bez zapisu do falownika
+    assert throttle_limit(3000, t0, 3100, t0 + timedelta(minutes=10), 250, 5) == 3000
+    assert throttle_limit(3000, t0, 2900, t0, 250, 5) == 3000
+    # Spadek o ≥ krok – natychmiast
+    assert throttle_limit(3000, t0, 2500, t0 + timedelta(seconds=5), 250, 5) == 2500
+    # Wzrost o ≥ krok – dopiero po odstępie
+    assert throttle_limit(3000, t0, 4000, t0 + timedelta(minutes=2), 250, 5) == 3000
+    assert throttle_limit(3000, t0, 4000, t0 + timedelta(minutes=5), 250, 5) == 4000
+
+
+def test_mode_dwell():
+    from custom_components.pstryk_ems.planner import apply_dwell
+
+    cfg = PlannerConfig(min_soc=25, max_soc=100, threshold_mode=THRESHOLD_ABSOLUTE,
+                        cheap_price=0.5, expensive_price=1.0)
+    plan = make_plan(slots(DAY), at(18), 60, cfg)  # drogo -> battery
+    assert plan.mode == Mode.BATTERY
+    # 10 min temu przełączono na hold -> czekamy (30 min)
+    held = apply_dwell(plan, Mode.HOLD, at(17, 50), at(18), 30, 60, cfg)
+    assert held.mode == Mode.HOLD and "za 20 min" in held.reason
+    # Po czasie – zmiana
+    assert apply_dwell(plan, Mode.HOLD, at(17, 20), at(18), 30, 60, cfg).mode == Mode.BATTERY
+    # Bezpieczeństwo: rozładowany magazyn kończy tryb battery od razu
+    hold_plan = make_plan(slots(DAY), at(18), 20, cfg)
+    assert apply_dwell(hold_plan, Mode.BATTERY, at(17, 55), at(18), 30, 20, cfg).mode == Mode.HOLD
+    # Tryb ręczny / pilne – od razu
+    assert apply_dwell(plan, Mode.HOLD, at(17, 55), at(18), 30, 60, cfg, urgent=True).mode == Mode.BATTERY
+    # Wyłączone (0 min)
+    assert apply_dwell(plan, Mode.HOLD, at(17, 59), at(18), 0, 60, cfg).mode == Mode.BATTERY

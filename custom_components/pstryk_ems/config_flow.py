@@ -39,11 +39,14 @@ from .const import (
     CONF_GRID_VOLTAGE,
     CONF_GRID_VOLTAGE_ENTITIES,
     CONF_IDLE_MODE,
+    CONF_LIMIT_INTERVAL_MIN,
+    CONF_LIMIT_STEP_W,
     CONF_LOAD_ENERGY_ENTITY,
     CONF_LOAD_POWER_ENTITY,
     CONF_MAX_SOC,
     CONF_MIN_SOC,
     CONF_MIN_SPREAD,
+    CONF_MODE_MIN_MINUTES,
     CONF_PHASE_ENTITIES,
     CONF_PV_BATTERY_SHARE,
     CONF_PV_FORECAST_TODAY_ENTITY,
@@ -159,6 +162,7 @@ def _schema_battery(o: Mapping[str, Any]) -> vol.Schema:
             **_req(CONF_MIN_SPREAD, o, _number(0, 5, 0.01, "PLN/kWh")),
             **_req(CONF_CYCLE_COST, o, _number(0, 2, 0.01, "PLN/kWh")),
             **_req(CONF_IDLE_MODE, o, _select([IDLE_SMART, IDLE_HOLD, IDLE_AUTO], CONF_IDLE_MODE)),
+            **_req(CONF_MODE_MIN_MINUTES, o, _number(0, 180, 1, "min")),
         }
     )
 
@@ -190,6 +194,8 @@ def _schema_grid(o: Mapping[str, Any]) -> vol.Schema:
             **_req(CONF_GRID_VOLTAGE, o, _number(200, 250, 1, "V")),
             **_entity(CONF_BATTERY_POWER_ENTITY, o, device_class="power"),
             **_req(CONF_BATTERY_VOLTAGE, o, _number(12, 1000, 0.1, "V")),
+            **_req(CONF_LIMIT_STEP_W, o, _number(0, 5000, 50, "W")),
+            **_req(CONF_LIMIT_INTERVAL_MIN, o, _number(0, 60, 1, "min")),
         }
     )
 

@@ -41,11 +41,14 @@ from .const import (
     CONF_GRID_VOLTAGE,
     CONF_GRID_VOLTAGE_ENTITIES,
     CONF_IDLE_MODE,
+    CONF_LIMIT_INTERVAL_MIN,
+    CONF_LIMIT_STEP_W,
     CONF_LOAD_ENERGY_ENTITY,
     CONF_LOAD_POWER_ENTITY,
     CONF_MAX_SOC,
     CONF_MIN_SOC,
     CONF_MIN_SPREAD,
+    CONF_MODE_MIN_MINUTES,
     CONF_PHASE_ENTITIES,
     CONF_PV_BATTERY_SHARE,
     CONF_PV_FORECAST_TODAY_ENTITY,
@@ -78,6 +81,7 @@ from .energy import (
     grid_charge_limit,
     grid_outage,
     surplus_power,
+    throttle_limit,
     to_amps,
     update_surplus,
 )
@@ -87,6 +91,7 @@ from .planner import (
     PlannerConfig,
     PriceSlot,
     PvState,
+    apply_dwell,
     apply_override,
     make_plan,
     outage_plan,
@@ -123,6 +128,7 @@ class PstrykData:
     storm_active: bool = False
     effective_min_soc: float = 25
     savings: Savings | None = None
+    mode_since: datetime | None = None
     extra: dict = field(default_factory=dict)
 
     def slots_for_day(self, day_offset: int) -> list[PriceSlot]:
@@ -201,6 +207,13 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         self._outage: bool | None = None
         self._limit_bucket: int | None = None
         self.savings = Savings()
+        self.mode_min_minutes = float(opts[CONF_MODE_MIN_MINUTES])
+        self.limit_step_w = float(opts[CONF_LIMIT_STEP_W])
+        self.limit_interval_min = float(opts[CONF_LIMIT_INTERVAL_MIN])
+        self._last_mode: Mode | None = None
+        self._last_mode_change: datetime | None = None
+        self._published_limit: float | None = None
+        self._published_at: datetime | None = None
         self._slots: list[PriceSlot] = []
         self._last_fetch: datetime | None = None
         self._last_attempt: datetime | None = None
@@ -390,13 +403,25 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         self._outage = grid_outage(self.read_voltages(), OUTAGE_VOLTAGE)
         if self._outage:
             plan = outage_plan(plan, soc)
+        plan = apply_dwell(
+            plan,
+            self._last_mode,
+            self._last_mode_change,
+            now,
+            self.mode_min_minutes,
+            soc,
+            cfg,
+            urgent=self.override not in (None, "", "plan") or self._discharge_locked,
+        )
+        if plan.mode != self._last_mode:
+            self._last_mode = plan.mode
+            self._last_mode_change = now
         current = plan.current
         price = current.buy if current else None
         self._surplus = update_surplus(
             self._surplus, soc, pv.producing, price, self.surplus_on, self.surplus_off
         )
-        grid_limit = self.compute_grid_limit(plan.mode)
-        self._limit_bucket = round(grid_limit.limit_w / 100)
+        grid_limit = self._throttled_limit(plan.mode, now)
         self._update_savings(price)
         usage = None
         year = None
@@ -433,7 +458,23 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             storm_active=storm,
             effective_min_soc=cfg.min_soc,
             savings=replace(self.savings),
+            mode_since=self._last_mode_change,
         )
+
+    def _throttled_limit(self, mode: Mode | None, now: datetime) -> GridLimit:
+        raw = self.compute_grid_limit(mode)
+        value = throttle_limit(
+            self._published_limit,
+            self._published_at,
+            raw.limit_w,
+            now,
+            self.limit_step_w,
+            self.limit_interval_min,
+        )
+        if value != self._published_limit:
+            self._published_limit = value
+            self._published_at = now
+        return GridLimit(limit_w=value, headroom_w=raw.headroom_w, measured=raw.measured)
 
     def _update_savings(self, price: float | None) -> None:
         if not (self.load_energy_entity and self.grid_energy_entity):
@@ -638,8 +679,9 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
                 # ładowania zmieni się o co najmniej 100 W.
                 if self.data is None:
                     return
-                limit = self.compute_grid_limit(self.data.plan.mode)
-                if round(limit.limit_w / 100) != self._limit_bucket:
+                before = self._published_limit
+                self._throttled_limit(self.data.plan.mode, dt_util.utcnow())
+                if self._published_limit != before:
                     self.async_recompute()
 
             entry.async_on_unload(

@@ -71,7 +71,8 @@
           "efficiency": "Sprawność cyklu magazynu",
           "min_spread": "Minimalny zysk z ładowania z sieci",
           "cycle_cost": "Koszt zużycia magazynu",
-          "idle_mode": "Co robić w godzinach o cenie pośredniej"
+          "idle_mode": "Co robić w godzinach o cenie pośredniej",
+          "mode_min_minutes": "Minimalny czas między zmianami trybu"
         },
         "data_description": {
           "soc_entity": "Zalecany. Bez odczytu SoC integracja nie pozwoli zasilać domu z magazynu.",
@@ -79,7 +80,8 @@
           "avg_load_kw": "Pozwala zachować energię na najdroższe godziny, gdy magazyn nie wystarczy na cały drogi okres.",
           "min_spread": "Ładowanie z sieci tylko gdy: cena teraz ≤ cena drogich godzin × sprawność − ta wartość.",
           "cycle_cost": "Ile kosztuje zużycie baterii na każdą kWh przepuszczoną przez magazyn (cena magazynu ÷ (pojemność × liczba cykli)). Wliczane do opłacalności ładowania z sieci. LiFePO4: zwykle 0,10–0,25 zł.",
-          "idle_mode": "Inteligentnie: magazyn w godzinach pośrednich oddaje tylko nadwyżkę ponad zapas na drogie godziny i tylko gdy cena przewyższa koszt ponownego naładowania. Wymaga pojemności, średniego poboru i czujnika SoC – bez nich działa jak „czekaj”."
+          "idle_mode": "Inteligentnie: magazyn w godzinach pośrednich oddaje tylko nadwyżkę ponad zapas na drogie godziny i tylko gdy cena przewyższa koszt ponownego naładowania. Wymaga pojemności, średniego poboru i czujnika SoC – bez nich działa jak „czekaj”.",
+          "mode_min_minutes": "0 = bez ograniczenia. Dla falowników wyspowych (np. SRNE) zalecane 30 min – mniej zapisów do pamięci falownika i mniej przełączeń przekaźnika. Awaria sieci, tryb ręczny, rozładowany lub pełny magazyn zmieniają tryb od razu."
         }
       },
       "pv": {
@@ -112,13 +114,17 @@
           "fuse_margin": "Zapas bezpieczeństwa",
           "grid_voltage": "Napięcie fazowe",
           "battery_power_entity": "Czujnik mocy magazynu (W/kW)",
-          "battery_voltage": "Napięcie nominalne magazynu"
+          "battery_voltage": "Napięcie nominalne magazynu",
+          "limit_step_w": "Minimalna zmiana limitu ładowania",
+          "limit_interval_min": "Minimalny odstęp zwiększania limitu"
         },
         "data_description": {
           "phase_entities": "Z licznika SDM630 na przyłączu: prąd L1, L2, L3 (A) albo moc L1–L3 (W). Służy do wyliczenia bezpiecznej mocy ładowania z sieci.",
           "fuse_amps": "Np. 20 A dla mocy przyłączeniowej 12,5 kW. Sprawdź na umowie lub zabezpieczeniu przed licznikiem.",
           "battery_power_entity": "Z falownika. Potrzebny, żeby odjąć bieżące ładowanie od pomiaru przyłącza.",
-          "battery_voltage": "Do przeliczenia mocy ładowania na prąd (A) – część falowników ustawia ładowanie w amperach. LiFePO4 16S: 51,2 V."
+          "battery_voltage": "Do przeliczenia mocy ładowania na prąd (A) – część falowników ustawia ładowanie w amperach. LiFePO4 16S: 51,2 V.",
+          "limit_step_w": "Mniejsze zmiany nie są wysyłane do falownika. 250 W ≈ 5 A przy 51,2 V. Spadki o tę wartość są wysyłane natychmiast.",
+          "limit_interval_min": "Wzrost limitu najwyżej raz na tyle minut (spadek zawsze od razu)."
         }
       },
       "savings": {

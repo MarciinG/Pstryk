@@ -3,6 +3,14 @@
 Nowe wydanie tworzy się automatycznie po zmianie wersji w
 `custom_components/pstryk_ems/manifest.json`. Opis wydania pochodzi z sekcji poniżej.
 
+## [0.2.0]
+
+### Nowości
+- Ochrona falownika: minimalny czas między zmianami trybu (zmiany wymuszone bezpieczeństwem – awaria sieci, tryb ręczny, rozładowany lub pełny magazyn – są natychmiastowe)
+- Ograniczenie zmian prądu ładowania wysyłanych do falownika: minimalny krok i odstęp dla wzrostu, spadek natychmiast
+- Atrybut `mode_since` w trybie magazynu
+- Przykład dla SRNE SPI-H3P (all-in-one 4nrgy / Anenji / Tewaycell / BetterESS): konfiguracja ESPHome po RS485, gotowa automatyzacja, ustawienia integracji
+
 ## [0.1.0]
 
 ### Nowości

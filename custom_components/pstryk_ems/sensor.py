@@ -158,6 +158,7 @@ def _mode_attrs(d: PstrykData) -> dict[str, Any]:
         "planned_mode": d.planned_mode,
         "manual_override": d.override,
         "effective_min_soc": d.effective_min_soc,
+        "mode_since": d.mode_since.isoformat() if d.mode_since else None,
         "storm_reserve_active": d.storm_active,
         "grid_outage": d.outage,
         "battery_soc": d.soc,

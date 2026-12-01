@@ -57,6 +57,10 @@ CONF_GRID_ENERGY_ENTITY = "grid_energy_entity"
 # Rezerwa awaryjna
 CONF_STORM_ENTITY = "storm_entity"
 CONF_STORM_RESERVE = "storm_reserve"
+# Ochrona falownika (pamięć ustawień, przełączenia przekaźnika)
+CONF_MODE_MIN_MINUTES = "mode_min_minutes"
+CONF_LIMIT_STEP_W = "limit_step_w"
+CONF_LIMIT_INTERVAL_MIN = "limit_interval_min"
 
 # Sposoby wyznaczania progów taniej/drogiej energii
 THRESHOLD_FLAGS = "flags"  # flagi is_cheap / is_expensive od Pstryka
@@ -106,6 +110,9 @@ DEFAULT_OPTIONS: dict = {
     CONF_GRID_ENERGY_ENTITY: None,
     CONF_STORM_ENTITY: None,
     CONF_STORM_RESERVE: 50,
+    CONF_MODE_MIN_MINUTES: 0,
+    CONF_LIMIT_STEP_W: 250,
+    CONF_LIMIT_INTERVAL_MIN: 5,
 }
 
 ENTITY_OPTIONS = (

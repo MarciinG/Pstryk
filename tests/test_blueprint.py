@@ -138,3 +138,45 @@ async def test_blueprints_charge_power_surplus_and_notify(hass, warsaw, aioclien
     await hass.async_block_till_done()
     await hass.async_block_till_done()
     assert any(c.data["title"] == "Awaria sieci" for c in calls)
+
+
+async def test_srne_example_automation(hass, warsaw, aioclient_mock, freezer):
+    import yaml as pyyaml
+    from homeassistant.core import ServiceCall
+
+    _install_blueprints(hass)
+    example = pyyaml.safe_load(
+        (Path(__file__).parent.parent / "examples/srne-spi-h3p/automation-magazyn.yaml").read_text()
+    )
+    calls: list[ServiceCall] = []
+    hass.states.async_set("number.srne_ac_charge_current", "60",
+                          {"min": 0, "max": 200, "step": 1, "unit_of_measurement": "A"})
+    hass.states.async_set("sensor.srne_battery_soc", "50")
+    _mock_api(aioclient_mock, freezer, 2)  # 02:10 – tanio
+    entry = await _setup(hass, {"soc_entity": "sensor.srne_battery_soc", "charge_power_kw": 6,
+                                "battery_voltage": 51.2})
+    # Atrapy akcji falownika (po uruchomieniu integracji, która rejestruje platformę select)
+    hass.services.async_register("select", "select_option", calls.append)
+    hass.services.async_register("number", "set_value", calls.append)
+    assert hass.states.get("sensor.pstryk_battery_mode").state == "charge"
+    assert await async_setup_component(hass, "automation", {"automation": [example]})
+    await hass.async_block_till_done()
+    await hass.services.async_call("automation", "trigger",
+        {"entity_id": "automation.pstryk_magazyn_srne", "skip_condition": False}, blocking=True)
+    await hass.async_block_till_done()
+    opts = {(c.data["entity_id"] if isinstance(c.data.get("entity_id"), str)
+             else c.data["entity_id"][0]): c.data.get("option", c.data.get("value"))
+            for c in calls}
+    assert opts["select.srne_output_priority"] == "Sieć (UTI)"
+    assert opts["select.srne_charge_priority"] == "Hybryda (PV + sieć)"
+    # 6 kW / 51.2 V ≈ 117 A (brak pomiaru faz -> maksimum z ustawień)
+    assert float(opts["number.srne_ac_charge_current"]) == 117
+
+    # Drogo -> SBU + tylko PV
+    calls.clear()
+    entry.runtime_data.async_set_override("battery")
+    await hass.async_block_till_done()
+    opts = {(c.data["entity_id"] if isinstance(c.data.get("entity_id"), str)
+             else c.data["entity_id"][0]): c.data.get("option") for c in calls}
+    assert opts["select.srne_output_priority"] == "SBU"
+    assert opts["select.srne_charge_priority"] == "Tylko PV"

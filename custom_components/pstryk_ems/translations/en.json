@@ -71,7 +71,8 @@
           "efficiency": "Battery round-trip efficiency",
           "min_spread": "Minimum profit for grid charging",
           "cycle_cost": "Battery wear cost",
-          "idle_mode": "Behaviour in mid-price hours"
+          "idle_mode": "Behaviour in mid-price hours",
+          "mode_min_minutes": "Minimum time between mode changes"
         },
         "data_description": {
           "soc_entity": "Recommended. Without a SoC reading the battery is never used to power the house.",
@@ -79,7 +80,8 @@
           "avg_load_kw": "Keeps energy for the most expensive hours when the battery can't cover the whole period.",
           "min_spread": "Grid charging only if: price now ≤ expensive price × efficiency − this value.",
           "cycle_cost": "Wear cost per kWh cycled through the battery. Added to grid charging profitability.",
-          "idle_mode": "Smart: in mid-price hours the battery only gives away surplus beyond what expensive hours need, and only when the price beats the recharge cost. Needs capacity, average load and SoC sensor – otherwise behaves like hold."
+          "idle_mode": "Smart: in mid-price hours the battery only gives away surplus beyond what expensive hours need, and only when the price beats the recharge cost. Needs capacity, average load and SoC sensor – otherwise behaves like hold.",
+          "mode_min_minutes": "0 = off. Recommended 30 min for off-grid inverters. Safety changes are immediate."
         }
       },
       "pv": {
@@ -112,13 +114,17 @@
           "fuse_margin": "Safety margin",
           "grid_voltage": "Phase voltage",
           "battery_power_entity": "Battery power sensor (W/kW)",
-          "battery_voltage": "Battery nominal voltage"
+          "battery_voltage": "Battery nominal voltage",
+          "limit_step_w": "Minimum charge limit change",
+          "limit_interval_min": "Minimum interval for raising the limit"
         },
         "data_description": {
           "phase_entities": "From the grid meter: L1–L3 current (A) or power (W).",
           "fuse_amps": "E.g. 20 A for 12.5 kW connection.",
           "battery_power_entity": "From the inverter, to subtract current charging from the grid measurement.",
-          "battery_voltage": "To convert charge power to amps."
+          "battery_voltage": "To convert charge power to amps.",
+          "limit_step_w": "Smaller changes are not sent. Decreases are sent immediately.",
+          "limit_interval_min": "Raise the limit at most once per this many minutes."
         }
       },
       "savings": {
