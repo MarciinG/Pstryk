@@ -1,0 +1,26 @@
+# Historia zmian
+
+Nowe wydanie tworzy się automatycznie po zmianie wersji w
+`custom_components/pstryk_ems/manifest.json`. Opis wydania pochodzi z sekcji poniżej.
+
+## [0.0.2]
+
+### Nowości
+- Zużycie, koszty i średnia zapłacona cena z licznika Pstryk (dziś / wczoraj / miesiąc, prognoza kosztu, panel Energia)
+- Ceny na jutro (średnia, min, max), średnia do końca dnia, najtańsze okno N godzin, następna zmiana ceny, składniki ceny
+- Tryb ręczny magazynu (z ochroną minimalnego SoC), przełącznik automatyki, przycisk odświeżania cen
+- Twardy limit 3 zapytań/h do API, zapamiętywanie danych między restartami
+- Diagnostyka (bez klucza API), gotowe karty pulpitu w katalogu `dashboards/`
+- Automatyczne tworzenie wydań na GitHubie
+
+## [0.0.1]
+
+Pierwsze wydanie.
+- Dynamiczne ceny zakupu i sprzedaży energii z API Pstryk (dziś i jutro)
+- Tryb pracy magazynu: `charge`, `battery`, `hold`, `auto`
+- Progi taniej/drogiej energii: flagi Pstryka, stałe progi albo X% najtańszych/najdroższych godzin
+- Minimalny SoC (domyślnie 25%) z histerezą; bez odczytu SoC magazyn nie jest rozładowywany
+- Strategia `smart` dla cen pośrednich
+- Panele PV: brak ładowania z sieci podczas produkcji, prognoza PV zmniejsza ładowanie nocne
+- Tryb bez oddawania energii do sieci, ujemne ceny
+- Blueprint automatyzacji, logo Pstryk jako ikona integracji

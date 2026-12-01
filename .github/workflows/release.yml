@@ -1,0 +1,63 @@
+# Tworzy wydanie GitHub, gdy w manifest.json pojawi się nowa wersja.
+# Opis wydania pochodzi z sekcji "## [x.y.z]" w CHANGELOG.md.
+name: Wydanie
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/pstryk_ems/manifest.json
+      - CHANGELOG.md
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Odczytaj wersję
+        id: version
+        run: |
+          VERSION=$(jq -r .version custom_components/pstryk_ems/manifest.json)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Wersja w manifeście: $VERSION"
+
+      - name: Sprawdź, czy wydanie już istnieje
+        id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.version.outputs.version }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Wydanie v${{ steps.version.outputs.version }} już istnieje – pomijam."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Przygotuj opis i paczkę ZIP
+        if: steps.exists.outputs.exists == 'false'
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "Wersja $VERSION – szczegóły w CHANGELOG.md." > notes.md
+          fi
+          cd custom_components/pstryk_ems && zip -r "$GITHUB_WORKSPACE/pstryk_ems.zip" . -x '*/__pycache__/*'
+
+      - name: Utwórz wydanie
+        if: steps.exists.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.version.outputs.version }}" pstryk_ems.zip \
+            --target "$GITHUB_SHA" \
+            --title "v${{ steps.version.outputs.version }}" \
+            --notes-file notes.md
