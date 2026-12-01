@@ -1,4 +1,9 @@
+<img src="custom_components/pstryk_ems/brand/logo.png" alt="Pstryk" height="64">
+
 # Pstryk Energy Manager dla Home Assistanta
+
+Nieoficjalna integracja społecznościowa, niepowiązana z firmą Pstryk. Logo Pstryk
+służy tylko do oznaczenia usługi, z którą integracja współpracuje.
 
 Integracja pobiera dynamiczne ceny energii z API Pstryk i na ich podstawie wyznacza,
 co ma robić domowy magazyn energii:
@@ -15,18 +20,18 @@ dla Twojego falownika.
 
 ## Instalacja
 
-Repozytorium: https://github.com/MarciinG/pstryk (prywatne).
+**HACS (zalecane):** HACS → menu ⋮ → *Niestandardowe repozytoria* → wklej
+`https://github.com/MarciinG/Pstryk`, typ *Integracja* → *Dodaj*. Następnie wyszukaj
+*Pstryk Energy Manager* → *Pobierz* → restart Home Assistanta. Nowe wersje pojawią się
+w HACS jako aktualizacje.
 
-**Pierwsza instalacja / aktualizacja:**
-1. Na GitHubie: *Code → Download ZIP* (albo `git clone` / `git pull`).
-2. Skopiuj katalog `custom_components/pstryk_ems` do `config/custom_components/`
-   (przy aktualizacji zastąp stary katalog).
-3. Przy pierwszej instalacji skopiuj też `blueprints/automation/pstryk_ems` do
-   `config/blueprints/automation/`.
-4. Zrestartuj Home Assistanta.
+**Ręcznie:** pobierz ZIP z wydania na GitHubie, skopiuj `custom_components/pstryk_ems`
+do `config/custom_components/` i zrestartuj HA.
 
-Po zmianie repozytorium na publiczne można dodać je w HACS jako *niestandardowe
-repozytorium* (kategoria *Integracja*) i aktualizować jednym kliknięciem.
+**Blueprint:** Ustawienia → Automatyzacje i sceny → Blueprinty → *Importuj blueprint* →
+wklej `https://github.com/MarciinG/Pstryk/blob/main/blueprints/automation/pstryk_ems/battery_control.yaml`.
+
+Logo integracji wyświetla się w Home Assistancie od wersji 2026.3.
 
 ## Konfiguracja
 
