@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfEnergy
+from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -157,6 +157,9 @@ def _mode_attrs(d: PstrykData) -> dict[str, Any]:
         "reason": p.reason,
         "planned_mode": d.planned_mode,
         "manual_override": d.override,
+        "effective_min_soc": d.effective_min_soc,
+        "storm_reserve_active": d.storm_active,
+        "grid_outage": d.outage,
         "battery_soc": d.soc,
         "pv_power_kw": None if d.pv.power_kw is None else round(d.pv.power_kw, 1),
         "pv_producing": d.pv.producing,
@@ -225,6 +228,28 @@ def _year_attrs(d: PstrykData) -> dict[str, Any]:
             for m in y.months
         ],
     }
+
+
+def _grid_limit_attrs(d: PstrykData) -> dict[str, Any]:
+    g = d.grid_limit
+    if g is None:
+        return {}
+    return {
+        "measured": g.measured,
+        "charge_current_a": round(g.limit_w / d.battery_voltage, 1) if d.battery_voltage else None,
+        "headroom_per_phase_w": [round(h) for h in g.headroom_w],
+    }
+
+
+def _savings_sensor(key: str, fn: Callable[[Any], float]) -> PstrykSensorDescription:
+    return PstrykSensorDescription(
+        key=key,
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="PLN",
+        suggested_display_precision=2,
+        icon="mdi:piggy-bank-outline",
+        value_fn=lambda d: round(fn(d.savings), 2) if d.savings and d.savings.day else None,
+    )
 
 
 def _price_sensor(key: str, **kwargs: Any) -> PstrykSensorDescription:
@@ -491,6 +516,41 @@ SENSORS: tuple[PstrykSensorDescription, ...] = (
         suggested_display_precision=0,
         entity_registry_enabled_default=False,
         value_fn=lambda d: _year(d, lambda y: round(y.energy_balance, 3)),
+    ),
+    # ---------------- Przyłącze, nadwyżka PV ----------------
+    PstrykSensorDescription(
+        key="grid_charge_limit",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_display_precision=0,
+        icon="mdi:transmission-tower-import",
+        value_fn=lambda d: round(d.grid_limit.limit_w) if d.grid_limit else None,
+        attrs_fn=_grid_limit_attrs,
+    ),
+    PstrykSensorDescription(
+        key="pv_surplus_power",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_display_precision=0,
+        icon="mdi:solar-power-variant",
+        value_fn=lambda d: None if d.surplus_kw is None else round(d.surplus_kw * 1000),
+    ),
+    # ---------------- Oszczędności ----------------
+    _savings_sensor("savings_today", lambda s: s.today),
+    _savings_sensor("savings_month", lambda s: s.month),
+    _savings_sensor("savings_year", lambda s: s.year),
+    _savings_sensor("savings_total", lambda s: s.total),
+    PstrykSensorDescription(
+        key="own_energy_today",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        icon="mdi:home-lightning-bolt",
+        value_fn=lambda d: round(d.savings.energy_today_kwh, 3)
+        if d.savings and d.savings.day
+        else None,
     ),
     # ---------------- Diagnostyka ----------------
     PstrykSensorDescription(

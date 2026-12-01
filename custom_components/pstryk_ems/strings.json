@@ -34,48 +34,122 @@
   "options": {
     "step": {
       "init": {
-        "title": "Battery strategy",
+        "title": "Pstryk settings",
+        "menu_options": {
+          "prices": "Prices and thresholds",
+          "battery": "Battery",
+          "pv": "PV and surplus",
+          "grid": "Grid connection and meter",
+          "savings": "Savings",
+          "outage": "Grid outage and reserve"
+        }
+      },
+      "prices": {
+        "title": "Prices and thresholds",
         "data": {
           "threshold_mode": "How cheap/expensive hours are determined",
           "cheap_price": "Cheap price threshold (fixed thresholds mode)",
           "expensive_price": "Expensive price threshold (fixed thresholds mode)",
           "cheap_percent": "Share of cheapest hours (relative mode)",
           "expensive_percent": "Share of most expensive hours (relative mode)",
+          "window_hours": "Cheapest window length"
+        },
+        "data_description": {
+          "window_hours": "For the cheapest-window sensor – e.g. washing machine, dishwasher, EV."
+        }
+      },
+      "battery": {
+        "title": "Battery",
+        "data": {
           "soc_entity": "Battery state of charge sensor (SoC %)",
           "min_soc": "Minimum SoC – battery never powers the house below it",
+          "soc_hysteresis": "SoC hysteresis (discharge resumes at min SoC + this value)",
           "max_soc": "Target SoC when charging from grid",
           "capacity_kwh": "Battery capacity (0 = don't calculate)",
           "charge_power_kw": "Grid charging power (0 = don't calculate)",
           "avg_load_kw": "Average house load in expensive hours (0 = don't calculate)",
           "efficiency": "Battery round-trip efficiency",
           "min_spread": "Minimum profit for grid charging",
-          "idle_mode": "Behaviour in mid-price hours",
-          "soc_hysteresis": "SoC hysteresis (discharge resumes at min SoC + this value)",
-          "pv_power_entity": "Current PV production sensor (W or kW)",
-          "pv_min_power_kw": "PV power that counts as producing",
-          "pv_forecast_today_entity": "PV forecast – remaining today (kWh)",
-          "pv_forecast_tomorrow_entity": "PV forecast – tomorrow (kWh)",
-          "pv_battery_share": "Share of PV forecast that reaches the battery",
-          "export_allowed": "PV surplus can be exported to the grid",
-          "window_hours": "Cheapest window length"
+          "cycle_cost": "Battery wear cost",
+          "idle_mode": "Behaviour in mid-price hours"
         },
         "data_description": {
           "soc_entity": "Recommended. Without a SoC reading the battery is never used to power the house.",
           "capacity_kwh": "With charge power and SoC lets the planner pick only as many cheapest hours as needed.",
           "avg_load_kw": "Keeps energy for the most expensive hours when the battery can't cover the whole period.",
           "min_spread": "Grid charging only if: price now ≤ expensive price × efficiency − this value.",
-          "idle_mode": "Smart: in mid-price hours the battery only gives away surplus beyond what expensive hours need, and only when the price beats the recharge cost. Needs capacity, average load and SoC sensor – otherwise behaves like hold.",
+          "cycle_cost": "Wear cost per kWh cycled through the battery. Added to grid charging profitability.",
+          "idle_mode": "Smart: in mid-price hours the battery only gives away surplus beyond what expensive hours need, and only when the price beats the recharge cost. Needs capacity, average load and SoC sensor – otherwise behaves like hold."
+        }
+      },
+      "pv": {
+        "title": "PV and surplus",
+        "data": {
+          "pv_power_entity": "Current PV production sensor (W or kW)",
+          "pv_min_power_kw": "PV power that counts as producing",
+          "pv_forecast_today_entity": "PV forecast – remaining today (kWh)",
+          "pv_forecast_tomorrow_entity": "PV forecast – tomorrow (kWh)",
+          "pv_battery_share": "Share of PV forecast that reaches the battery",
+          "export_allowed": "PV surplus can be exported to the grid",
+          "load_power_entity": "House load power sensor (W/kW)",
+          "surplus_on_soc": "PV surplus: on from SoC",
+          "surplus_off_soc": "PV surplus: off below SoC"
+        },
+        "data_description": {
           "pv_power_entity": "While panels produce, the battery is not charged from the grid (except at negative prices).",
           "pv_forecast_today_entity": "E.g. Forecast.Solar or Solcast. Avoids buying grid energy that the panels will provide before the evening peak.",
           "pv_battery_share": "The rest covers the house load. Lower in winter, higher in summer.",
           "export_allowed": "Turn off for zero-export installations. The battery is then emptied in mid-price hours before a sunny day to make room for PV.",
-          "window_hours": "For the cheapest-window sensor – e.g. washing machine, dishwasher, EV."
+          "load_power_entity": "Optional. To estimate PV surplus power.",
+          "surplus_on_soc": "Surplus is detected by high SoC while PV produces."
+        }
+      },
+      "grid": {
+        "title": "Grid connection and meter",
+        "data": {
+          "phase_entities": "Grid phase measurements (3 current A or power W sensors)",
+          "fuse_amps": "Main fuse (A per phase)",
+          "fuse_margin": "Safety margin",
+          "grid_voltage": "Phase voltage",
+          "battery_power_entity": "Battery power sensor (W/kW)",
+          "battery_voltage": "Battery nominal voltage"
+        },
+        "data_description": {
+          "phase_entities": "From the grid meter: L1–L3 current (A) or power (W).",
+          "fuse_amps": "E.g. 20 A for 12.5 kW connection.",
+          "battery_power_entity": "From the inverter, to subtract current charging from the grid measurement.",
+          "battery_voltage": "To convert charge power to amps."
+        }
+      },
+      "savings": {
+        "title": "Savings",
+        "data": {
+          "load_energy_entity": "House load energy counter (kWh)",
+          "grid_energy_entity": "Grid import energy counter (kWh)"
+        },
+        "data_description": {
+          "load_energy_entity": "From the inverter: total house load energy (kWh).",
+          "grid_energy_entity": "From the grid meter: total import energy (kWh)."
+        }
+      },
+      "outage": {
+        "title": "Grid outage and reserve",
+        "data": {
+          "grid_voltage_entities": "Grid phase voltages (outage detection)",
+          "storm_entity": "Warning entity (e.g. storm)",
+          "storm_reserve": "SoC reserve during warning"
+        },
+        "data_description": {
+          "grid_voltage_entities": "Grid meter L1–L3 voltages. No voltage on all phases = outage.",
+          "storm_entity": "Any entity – e.g. a weather warning or input_boolean.",
+          "storm_reserve": "Replaces minimum SoC during a warning if higher."
         }
       }
     },
     "error": {
       "soc_range": "Minimum SoC must be lower than target SoC",
-      "price_range": "Cheap threshold must be lower than expensive threshold"
+      "price_range": "Cheap threshold must be lower than expensive threshold",
+      "surplus_range": "Surplus off threshold must be lower than on threshold"
     }
   },
   "selector": {
@@ -120,7 +194,8 @@
           "charge": "Charge from grid",
           "battery": "Power from battery",
           "hold": "Grid, hold battery",
-          "auto": "Automatic (self-consumption)"
+          "auto": "Automatic (self-consumption)",
+          "outage": "Grid outage"
         }
       },
       "next_charge": {
@@ -218,6 +293,27 @@
       },
       "energy_balance_year": {
         "name": "Energy balance this year"
+      },
+      "grid_charge_limit": {
+        "name": "Safe grid charging power"
+      },
+      "pv_surplus_power": {
+        "name": "PV surplus power"
+      },
+      "savings_today": {
+        "name": "Savings today"
+      },
+      "savings_month": {
+        "name": "Savings this month"
+      },
+      "savings_year": {
+        "name": "Savings this year"
+      },
+      "savings_total": {
+        "name": "Savings total"
+      },
+      "own_energy_today": {
+        "name": "Own energy today"
       }
     },
     "binary_sensor": {
@@ -235,6 +331,15 @@
       },
       "tomorrow_available": {
         "name": "Tomorrow prices available"
+      },
+      "pv_surplus": {
+        "name": "PV surplus"
+      },
+      "grid_outage": {
+        "name": "Grid outage"
+      },
+      "storm_reserve": {
+        "name": "Raised reserve (warning)"
       }
     },
     "switch": {

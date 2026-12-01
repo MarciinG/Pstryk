@@ -55,6 +55,43 @@ blueprint:
       default: []
       selector:
         action: {}
+    outage_actions:
+      name: "Akcje: AWARIA SIECI (opcjonalne)"
+      description: >
+        Falownik wyspowy sam przechodzi na magazyn przy braku sieci. Tu możesz np.
+        wyłączyć duże odbiorniki, żeby magazyn wystarczył na dłużej.
+      default: []
+      selector:
+        action: {}
+    charge_power_entity:
+      name: Ustawienie mocy/prądu ładowania z sieci w falowniku (opcjonalne)
+      description: >
+        Encja number falownika (np. maks. prąd ładowania z sieci). W trybie ładowania
+        automatyzacja ustawia ją na bezpieczną wartość z czujnika
+        „Bezpieczna moc ładowania z sieci”, żeby nie przekroczyć zabezpieczenia przyłącza.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: [number, input_number]
+    charge_power_unit:
+      name: Jednostka ustawienia ładowania
+      default: A
+      selector:
+        select:
+          options:
+            - label: Prąd ładowania magazynu (A)
+              value: A
+            - label: Moc (W)
+              value: W
+    limit_sensor:
+      name: Czujnik bezpiecznej mocy ładowania
+      default: sensor.pstryk_grid_charge_limit
+      selector:
+        entity:
+          filter:
+            - integration: pstryk_ems
+              domain: sensor
     notify_enabled:
       name: Powiadomienie w aplikacji o zmianie trybu
       default: false
@@ -68,6 +105,9 @@ variables:
   mode_sensor: !input mode_sensor
   enable_entity: !input enable_entity
   notify_enabled: !input notify_enabled
+  charge_power_entity: !input charge_power_entity
+  charge_power_unit: !input charge_power_unit
+  limit_sensor: !input limit_sensor
 
 triggers:
   - trigger: state
@@ -77,29 +117,62 @@ triggers:
     event: start
   - trigger: event
     event_type: automation_reloaded
+  - trigger: state
+    id: limit
+    entity_id: !input limit_sensor
+    not_to: [unavailable, unknown]
 
 conditions:
   - condition: template
     value_template: "{{ enable_entity in ['', none] or is_state(enable_entity, 'on') }}"
   - condition: template
-    value_template: "{{ states(mode_sensor) in ['charge', 'battery', 'hold', 'auto'] }}"
+    value_template: "{{ states(mode_sensor) in ['charge', 'battery', 'hold', 'auto', 'outage'] }}"
 
 actions:
-  - choose:
-      - conditions: "{{ is_state(mode_sensor, 'charge') }}"
-        sequence: !input charge_actions
-      - conditions: "{{ is_state(mode_sensor, 'battery') }}"
-        sequence: !input battery_actions
-      - conditions: "{{ is_state(mode_sensor, 'hold') }}"
-        sequence: !input hold_actions
-      - conditions: "{{ is_state(mode_sensor, 'auto') }}"
-        sequence: !input auto_actions
-  - if: "{{ notify_enabled }}"
+  - if: "{{ trigger.id != 'limit' }}"
     then:
-      - action: persistent_notification.create
-        data:
-          notification_id: pstryk_battery_mode
-          title: "Magazyn energii: {{ states(mode_sensor) }}"
-          message: >
-            {{ state_attr(mode_sensor, 'reason') }}
-            (cena {{ state_attr(mode_sensor, 'current_price') }} zł/kWh)
+      - choose:
+          - conditions: "{{ is_state(mode_sensor, 'charge') }}"
+            sequence: !input charge_actions
+          - conditions: "{{ is_state(mode_sensor, 'battery') }}"
+            sequence: !input battery_actions
+          - conditions: "{{ is_state(mode_sensor, 'hold') }}"
+            sequence: !input hold_actions
+          - conditions: "{{ is_state(mode_sensor, 'auto') }}"
+            sequence: !input auto_actions
+          - conditions: "{{ is_state(mode_sensor, 'outage') }}"
+            sequence: !input outage_actions
+      - if: "{{ notify_enabled }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: pstryk_battery_mode
+              title: "Magazyn energii: {{ states(mode_sensor) }}"
+              message: >
+                {{ state_attr(mode_sensor, 'reason') }}
+                (cena {{ state_attr(mode_sensor, 'current_price') }} zł/kWh)
+  # Bezpieczna moc ładowania – przy wejściu w tryb ładowania i przy każdej zmianie limitu
+  - if: >
+      {{ charge_power_entity not in ['', none] and is_state(mode_sensor, 'charge')
+         and states(limit_sensor) | is_number }}
+    then:
+      - variables:
+          raw: >
+            {% if charge_power_unit == 'A' %}
+              {{ state_attr(limit_sensor, 'charge_current_a') | float(0) }}
+            {% else %}
+              {{ states(limit_sensor) | float(0) }}
+            {% endif %}
+          lo: "{{ state_attr(charge_power_entity, 'min') | float(0) }}"
+          hi: "{{ state_attr(charge_power_entity, 'max') | float(999999) }}"
+          step: "{{ state_attr(charge_power_entity, 'step') | float(1) }}"
+          target: >
+            {% set v = [[raw | float(0), lo | float(0)] | max, hi | float(0)] | min %}
+            {{ ((v / step | float(1)) | int) * step | float(1) }}
+      - if: "{{ (states(charge_power_entity) | float(-1) - target | float(0)) | abs >= step | float(1) }}"
+        then:
+          - action: "{{ charge_power_entity.split('.')[0] }}.set_value"
+            target:
+              entity_id: "{{ charge_power_entity }}"
+            data:
+              value: "{{ target }}"

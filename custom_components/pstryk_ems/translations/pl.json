@@ -34,48 +34,122 @@
   "options": {
     "step": {
       "init": {
-        "title": "Strategia magazynu energii",
+        "title": "Ustawienia Pstryk",
+        "menu_options": {
+          "prices": "Ceny i progi",
+          "battery": "Magazyn energii",
+          "pv": "Panele PV i nadwyżka",
+          "grid": "Przyłącze i licznik",
+          "savings": "Oszczędności",
+          "outage": "Awaria sieci i rezerwa"
+        }
+      },
+      "prices": {
+        "title": "Ceny i progi",
         "data": {
           "threshold_mode": "Sposób wyznaczania taniej/drogiej energii",
           "cheap_price": "Próg taniej energii (tryb: stałe progi)",
           "expensive_price": "Próg drogiej energii (tryb: stałe progi)",
           "cheap_percent": "Udział najtańszych godzin (tryb: względny)",
           "expensive_percent": "Udział najdroższych godzin (tryb: względny)",
+          "window_hours": "Długość najtańszego okna"
+        },
+        "data_description": {
+          "window_hours": "Do czujnika najtańszego okna – np. pranie, zmywarka, ładowanie auta."
+        }
+      },
+      "battery": {
+        "title": "Magazyn energii",
+        "data": {
           "soc_entity": "Czujnik stanu naładowania magazynu (SoC %)",
           "min_soc": "Minimalny SoC – poniżej magazyn nie zasila domu",
+          "soc_hysteresis": "Histereza SoC (wznowienie rozładowania od min. SoC + ta wartość)",
           "max_soc": "Docelowy SoC przy ładowaniu z sieci",
           "capacity_kwh": "Pojemność magazynu (0 = nie licz)",
           "charge_power_kw": "Moc ładowania z sieci (0 = nie licz)",
           "avg_load_kw": "Średni pobór domu w drogich godzinach (0 = nie licz)",
           "efficiency": "Sprawność cyklu magazynu",
           "min_spread": "Minimalny zysk z ładowania z sieci",
-          "idle_mode": "Co robić w godzinach o cenie pośredniej",
-          "soc_hysteresis": "Histereza SoC (wznowienie rozładowania od min. SoC + ta wartość)",
-          "pv_power_entity": "Czujnik bieżącej produkcji PV (W lub kW)",
-          "pv_min_power_kw": "Moc PV, od której panele „produkują”",
-          "pv_forecast_today_entity": "Prognoza PV – pozostało dziś (kWh)",
-          "pv_forecast_tomorrow_entity": "Prognoza PV – jutro (kWh)",
-          "pv_battery_share": "Jaka część prognozy PV trafi do magazynu",
-          "export_allowed": "Mogę oddawać nadwyżkę PV do sieci",
-          "window_hours": "Długość najtańszego okna"
+          "cycle_cost": "Koszt zużycia magazynu",
+          "idle_mode": "Co robić w godzinach o cenie pośredniej"
         },
         "data_description": {
           "soc_entity": "Zalecany. Bez odczytu SoC integracja nie pozwoli zasilać domu z magazynu.",
           "capacity_kwh": "Razem z mocą ładowania i SoC pozwala wybrać tylko tyle najtańszych godzin, ile potrzeba do naładowania.",
           "avg_load_kw": "Pozwala zachować energię na najdroższe godziny, gdy magazyn nie wystarczy na cały drogi okres.",
           "min_spread": "Ładowanie z sieci tylko gdy: cena teraz ≤ cena drogich godzin × sprawność − ta wartość.",
-          "idle_mode": "Inteligentnie: magazyn w godzinach pośrednich oddaje tylko nadwyżkę ponad zapas na drogie godziny i tylko gdy cena przewyższa koszt ponownego naładowania. Wymaga pojemności, średniego poboru i czujnika SoC – bez nich działa jak „czekaj”.",
+          "cycle_cost": "Ile kosztuje zużycie baterii na każdą kWh przepuszczoną przez magazyn (cena magazynu ÷ (pojemność × liczba cykli)). Wliczane do opłacalności ładowania z sieci. LiFePO4: zwykle 0,10–0,25 zł.",
+          "idle_mode": "Inteligentnie: magazyn w godzinach pośrednich oddaje tylko nadwyżkę ponad zapas na drogie godziny i tylko gdy cena przewyższa koszt ponownego naładowania. Wymaga pojemności, średniego poboru i czujnika SoC – bez nich działa jak „czekaj”."
+        }
+      },
+      "pv": {
+        "title": "Panele PV i nadwyżka",
+        "data": {
+          "pv_power_entity": "Czujnik bieżącej produkcji PV (W lub kW)",
+          "pv_min_power_kw": "Moc PV, od której panele „produkują”",
+          "pv_forecast_today_entity": "Prognoza PV – pozostało dziś (kWh)",
+          "pv_forecast_tomorrow_entity": "Prognoza PV – jutro (kWh)",
+          "pv_battery_share": "Jaka część prognozy PV trafi do magazynu",
+          "export_allowed": "Mogę oddawać nadwyżkę PV do sieci",
+          "load_power_entity": "Czujnik mocy zużycia domu (W/kW)",
+          "surplus_on_soc": "Nadwyżka PV: włącz od SoC",
+          "surplus_off_soc": "Nadwyżka PV: wyłącz poniżej SoC"
+        },
+        "data_description": {
           "pv_power_entity": "Gdy panele produkują, magazyn nie jest ładowany z sieci (wyjątek: ujemna cena).",
           "pv_forecast_today_entity": "Np. z integracji Forecast.Solar lub Solcast. Pozwala nie kupować w nocy energii, którą dadzą panele przed wieczornym szczytem.",
           "pv_battery_share": "Reszta produkcji pokrywa bieżące zużycie domu. Zimą ustaw mniej, latem więcej.",
           "export_allowed": "Wyłącz, jeśli nie masz umowy prosumenckiej / falownik ma blokadę eksportu. Wtedy przed słonecznym dniem magazyn jest opróżniany w godzinach pośrednich, żeby zmieścić produkcję z paneli.",
-          "window_hours": "Do czujnika najtańszego okna – np. pranie, zmywarka, ładowanie auta."
+          "load_power_entity": "Opcjonalny. Do szacowania mocy nadwyżki PV (produkcja − zużycie).",
+          "surplus_on_soc": "Falownik bez oddawania do sieci ogranicza produkcję przy pełnym magazynie, więc nadwyżkę rozpoznajemy po wysokim SoC przy produkcji PV."
+        }
+      },
+      "grid": {
+        "title": "Przyłącze i licznik",
+        "data": {
+          "phase_entities": "Pomiar faz na przyłączu (3 czujniki prądu A lub mocy W)",
+          "fuse_amps": "Zabezpieczenie przedlicznikowe (A na fazę)",
+          "fuse_margin": "Zapas bezpieczeństwa",
+          "grid_voltage": "Napięcie fazowe",
+          "battery_power_entity": "Czujnik mocy magazynu (W/kW)",
+          "battery_voltage": "Napięcie nominalne magazynu"
+        },
+        "data_description": {
+          "phase_entities": "Z licznika SDM630 na przyłączu: prąd L1, L2, L3 (A) albo moc L1–L3 (W). Służy do wyliczenia bezpiecznej mocy ładowania z sieci.",
+          "fuse_amps": "Np. 20 A dla mocy przyłączeniowej 12,5 kW. Sprawdź na umowie lub zabezpieczeniu przed licznikiem.",
+          "battery_power_entity": "Z falownika. Potrzebny, żeby odjąć bieżące ładowanie od pomiaru przyłącza.",
+          "battery_voltage": "Do przeliczenia mocy ładowania na prąd (A) – część falowników ustawia ładowanie w amperach. LiFePO4 16S: 51,2 V."
+        }
+      },
+      "savings": {
+        "title": "Oszczędności",
+        "data": {
+          "load_energy_entity": "Licznik energii zużytej przez dom (kWh)",
+          "grid_energy_entity": "Licznik energii pobranej z sieci (kWh)"
+        },
+        "data_description": {
+          "load_energy_entity": "Z falownika: całkowita energia zużyta przez dom (rosnący licznik kWh).",
+          "grid_energy_entity": "Z licznika SDM630: energia pobrana z sieci (rosnący licznik kWh)."
+        }
+      },
+      "outage": {
+        "title": "Awaria sieci i rezerwa",
+        "data": {
+          "grid_voltage_entities": "Napięcie faz sieci (wykrywanie awarii)",
+          "storm_entity": "Encja ostrzeżenia (np. burza)",
+          "storm_reserve": "Rezerwa SoC przy ostrzeżeniu"
+        },
+        "data_description": {
+          "grid_voltage_entities": "Z licznika SDM630 na przyłączu: napięcie L1, L2, L3. Brak napięcia we wszystkich fazach = awaria sieci.",
+          "storm_entity": "Dowolna encja – np. ostrzeżenie IMGW / Meteoalarm albo input_boolean. Gdy jest aktywna, magazyn trzyma wyższą rezerwę na wypadek awarii.",
+          "storm_reserve": "Przy ostrzeżeniu ta wartość zastępuje minimalny SoC, jeśli jest wyższa. Podczas awarii falownik i tak rozładowuje magazyn do własnego progu."
         }
       }
     },
     "error": {
       "soc_range": "Minimalny SoC musi być mniejszy od docelowego",
-      "price_range": "Próg taniej energii musi być niższy od progu drogiej"
+      "price_range": "Próg taniej energii musi być niższy od progu drogiej",
+      "surplus_range": "Próg wyłączenia nadwyżki musi być niższy od progu włączenia"
     }
   },
   "selector": {
@@ -120,7 +194,8 @@
           "charge": "Ładowanie z sieci",
           "battery": "Zasilanie z magazynu",
           "hold": "Dom z sieci, magazyn czeka",
-          "auto": "Praca automatyczna"
+          "auto": "Praca automatyczna",
+          "outage": "Awaria sieci"
         }
       },
       "next_charge": {
@@ -218,6 +293,27 @@
       },
       "energy_balance_year": {
         "name": "Bilans energii w tym roku"
+      },
+      "grid_charge_limit": {
+        "name": "Bezpieczna moc ładowania z sieci"
+      },
+      "pv_surplus_power": {
+        "name": "Moc nadwyżki PV"
+      },
+      "savings_today": {
+        "name": "Oszczędności dziś"
+      },
+      "savings_month": {
+        "name": "Oszczędności w tym miesiącu"
+      },
+      "savings_year": {
+        "name": "Oszczędności w tym roku"
+      },
+      "savings_total": {
+        "name": "Oszczędności łącznie"
+      },
+      "own_energy_today": {
+        "name": "Energia z własnych źródeł dziś"
       }
     },
     "binary_sensor": {
@@ -235,6 +331,15 @@
       },
       "tomorrow_available": {
         "name": "Ceny na jutro dostępne"
+      },
+      "pv_surplus": {
+        "name": "Nadwyżka PV"
+      },
+      "grid_outage": {
+        "name": "Awaria sieci"
+      },
+      "storm_reserve": {
+        "name": "Podwyższona rezerwa (ostrzeżenie)"
       }
     },
     "switch": {

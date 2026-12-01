@@ -1,0 +1,133 @@
+blueprint:
+  name: Pstryk – powiadomienia
+  description: >
+    Powiadomienia o cenach i magazynie energii: ceny na jutro, ujemne ceny,
+    niski poziom magazynu, awaria sieci i jej koniec, błąd integracji.
+  domain: automation
+  input:
+    notify_service:
+      name: Usługa powiadomień
+      description: Np. notify.mobile_app_telefon (Narzędzia deweloperskie → Akcje → wpisz „notify”).
+      default: notify.notify
+      selector:
+        text: {}
+    soc_sensor:
+      name: Czujnik SoC magazynu (do powiadomienia o niskim poziomie)
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    soc_low:
+      name: Niski poziom magazynu
+      default: 30
+      selector:
+        number: { min: 5, max: 90, unit_of_measurement: "%" }
+    notify_tomorrow:
+      name: Ceny na jutro
+      default: true
+      selector: { boolean: {} }
+    notify_negative:
+      name: Ujemne ceny jutro
+      default: true
+      selector: { boolean: {} }
+    notify_soc:
+      name: Niski poziom magazynu
+      default: true
+      selector: { boolean: {} }
+    notify_outage:
+      name: Awaria sieci
+      default: true
+      selector: { boolean: {} }
+    notify_error:
+      name: Błąd integracji (brak cen przez 30 min)
+      default: true
+      selector: { boolean: {} }
+
+mode: queued
+max: 10
+
+trigger_variables:
+  soc_sensor: !input soc_sensor
+  soc_low: !input soc_low
+
+variables:
+  notify_service: !input notify_service
+  enabled:
+    tomorrow: !input notify_tomorrow
+    negative: !input notify_negative
+    soc_low: !input notify_soc
+    outage: !input notify_outage
+    restored: !input notify_outage
+    error: !input notify_error
+
+triggers:
+  - trigger: state
+    id: tomorrow
+    entity_id: binary_sensor.pstryk_tomorrow_available
+    from: "off"
+    to: "on"
+  - trigger: template
+    id: negative
+    value_template: >
+      {{ (state_attr('sensor.pstryk_buy_price', 'tomorrow') or [])
+         | selectattr('price', 'lt', 0) | list | count > 0 }}
+  - trigger: template
+    id: soc_low
+    value_template: >
+      {{ soc_sensor not in ['', none] and states(soc_sensor) | is_number
+         and states(soc_sensor) | float < soc_low | float }}
+  - trigger: state
+    id: outage
+    entity_id: binary_sensor.pstryk_grid_outage
+    from: "off"
+    to: "on"
+  - trigger: state
+    id: restored
+    entity_id: binary_sensor.pstryk_grid_outage
+    from: "on"
+    to: "off"
+  - trigger: state
+    id: error
+    entity_id: sensor.pstryk_buy_price
+    to: unavailable
+    for: "00:30:00"
+
+conditions:
+  - condition: template
+    value_template: "{{ enabled[trigger.id] | default(false) }}"
+
+actions:
+  - variables:
+      buy: sensor.pstryk_buy_price
+      msg: >
+        {% if trigger.id == 'tomorrow' %}
+          {% set t = state_attr(buy, 'tomorrow') or [] %}
+          {% if t %}
+            {% set lo = t | min(attribute='price') %}{% set hi = t | max(attribute='price') %}
+            Jutro: min {{ '%.2f' | format(lo.price) }} zł ({{ lo.start[11:16] }}),
+            max {{ '%.2f' | format(hi.price) }} zł ({{ hi.start[11:16] }}),
+            średnio {{ states('sensor.pstryk_tomorrow_avg_price') }} zł/kWh.
+          {% else %}Ceny na jutro są dostępne.{% endif %}
+        {% elif trigger.id == 'negative' %}
+          {% set n = (state_attr(buy, 'tomorrow') or []) | selectattr('price', 'lt', 0) | list %}
+          Jutro ujemne ceny w {{ n | count }} godz. (od {{ n[0].start[11:16] }}) –
+          warto zaplanować ładowanie magazynu, auta, grzanie CWU.
+        {% elif trigger.id == 'soc_low' %}
+          Magazyn naładowany w {{ states(soc_sensor) }}% (poniżej {{ soc_low }}%).
+        {% elif trigger.id == 'outage' %}
+          Brak napięcia w sieci. Dom zasilany z magazynu
+          {%- if soc_sensor not in ['', none] %} ({{ states(soc_sensor) }}%){% endif %}.
+        {% elif trigger.id == 'restored' %}
+          Zasilanie z sieci wróciło.
+        {% else %}
+          Integracja Pstryk nie ma cen od 30 minut – sprawdź połączenie i klucz API.
+        {% endif %}
+      title: >
+        {{ {'tomorrow': 'Ceny prądu na jutro', 'negative': 'Ujemne ceny prądu',
+            'soc_low': 'Niski poziom magazynu', 'outage': 'Awaria sieci',
+            'restored': 'Sieć wróciła', 'error': 'Pstryk – błąd'}[trigger.id] }}
+  - action: "{{ notify_service }}"
+    data:
+      title: "{{ title }}"
+      message: "{{ msg | trim }}"

@@ -17,7 +17,6 @@ from custom_components.pstryk_ems.const import (
     CONF_THRESHOLD_MODE,
     DEFAULT_OPTIONS,
     DOMAIN,
-    ENTITY_OPTIONS,
     THRESHOLD_ABSOLUTE,
 )
 
@@ -128,16 +127,39 @@ async def test_options_flow(hass, warsaw, aioclient_mock, freezer):
     _mock_api(aioclient_mock, freezer, 2)
     entry = await _setup(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    data = {**DEFAULT_OPTIONS, "min_soc": 50, "max_soc": 40}
-    for key in ENTITY_OPTIONS:
-        data.pop(key)
+    assert result["type"] is FlowResultType.MENU
+    assert set(result["menu_options"]) == {"prices", "battery", "pv", "grid", "savings", "outage"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "battery"}
+    )
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "battery"
+    data = {k: DEFAULT_OPTIONS[k] for k in (
+        "min_soc", "soc_hysteresis", "max_soc", "capacity_kwh", "charge_power_kw",
+        "avg_load_kw", "efficiency", "min_spread", "cycle_cost", "idle_mode")}
+    data.update(min_soc=50, max_soc=40)
     result = await hass.config_entries.options.async_configure(result["flow_id"], data)
     assert result["errors"] == {"base": "soc_range"}
-    data["max_soc"] = 90
+    data.update(max_soc=90, capacity_kwh=30)
     result = await hass.config_entries.options.async_configure(result["flow_id"], data)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
+    assert entry.options["max_soc"] == 90 and entry.options["capacity_kwh"] == 30
+    # Pozostałe opcje zostają
+    assert entry.options["threshold_mode"] == THRESHOLD_ABSOLUTE
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "grid"}
+    )
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {
+        "phase_entities": ["sensor.l1", "sensor.l2", "sensor.l3"],
+        "fuse_amps": 20, "fuse_margin": 10, "grid_voltage": 230, "battery_voltage": 51.2,
+    })
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options["phase_entities"] == ["sensor.l1", "sensor.l2", "sensor.l3"]
+    assert entry.options["battery_power_entity"] is None
     assert entry.options["max_soc"] == 90
 
 

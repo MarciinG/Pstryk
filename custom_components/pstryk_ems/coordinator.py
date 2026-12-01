@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import calendar
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from homeassistant.config_entries import ConfigEntry
@@ -24,18 +24,29 @@ from .api import PstrykApi, PstrykAuthError, PstrykError, PstrykRateLimitError
 from .const import (
     CONF_API_KEY,
     CONF_AVG_LOAD_KW,
+    CONF_BATTERY_POWER_ENTITY,
+    CONF_BATTERY_VOLTAGE,
     CONF_CAPACITY_KWH,
     CONF_CHARGE_POWER_KW,
     CONF_CHEAP_PERCENT,
     CONF_CHEAP_PRICE,
+    CONF_CYCLE_COST,
     CONF_EFFICIENCY,
     CONF_EXPENSIVE_PERCENT,
     CONF_EXPENSIVE_PRICE,
     CONF_EXPORT_ALLOWED,
+    CONF_FUSE_AMPS,
+    CONF_FUSE_MARGIN,
+    CONF_GRID_ENERGY_ENTITY,
+    CONF_GRID_VOLTAGE,
+    CONF_GRID_VOLTAGE_ENTITIES,
     CONF_IDLE_MODE,
+    CONF_LOAD_ENERGY_ENTITY,
+    CONF_LOAD_POWER_ENTITY,
     CONF_MAX_SOC,
     CONF_MIN_SOC,
     CONF_MIN_SPREAD,
+    CONF_PHASE_ENTITIES,
     CONF_PV_BATTERY_SHARE,
     CONF_PV_FORECAST_TODAY_ENTITY,
     CONF_PV_FORECAST_TOMORROW_ENTITY,
@@ -43,12 +54,17 @@ from .const import (
     CONF_PV_POWER_ENTITY,
     CONF_SOC_ENTITY,
     CONF_SOC_HYSTERESIS,
+    CONF_STORM_ENTITY,
+    CONF_STORM_RESERVE,
+    CONF_SURPLUS_OFF_SOC,
+    CONF_SURPLUS_ON_SOC,
     CONF_THRESHOLD_MODE,
     CONF_WINDOW_HOURS,
     DEFAULT_OPTIONS,
     DOMAIN,
     MAX_DATA_AGE_HOURS,
     MIN_FETCH_INTERVAL_MINUTES,
+    OUTAGE_VOLTAGE,
     OVERRIDE_PLAN,
     STORAGE_VERSION,
     TOMORROW_PRICES_HOUR,
@@ -56,13 +72,24 @@ from .const import (
     USAGE_INTERVAL_MINUTES,
     YEAR_INTERVAL_HOURS,
 )
+from .energy import (
+    GridLimit,
+    Savings,
+    grid_charge_limit,
+    grid_outage,
+    surplus_power,
+    to_amps,
+    update_surplus,
+)
 from .planner import (
+    Mode,
     Plan,
     PlannerConfig,
     PriceSlot,
     PvState,
     apply_override,
     make_plan,
+    outage_plan,
     update_discharge_lock,
     update_pv_flag,
 )
@@ -88,6 +115,14 @@ class PstrykData:
     last_usage_fetch: datetime | None = None
     api_requests_last_hour: int = 0
     window_hours: int = 3
+    grid_limit: GridLimit | None = None
+    battery_voltage: float = 51.2
+    surplus: bool = False
+    surplus_kw: float | None = None
+    outage: bool | None = None
+    storm_active: bool = False
+    effective_min_soc: float = 25
+    savings: Savings | None = None
     extra: dict = field(default_factory=dict)
 
     def slots_for_day(self, day_offset: int) -> list[PriceSlot]:
@@ -123,6 +158,7 @@ def planner_config(options: dict) -> PlannerConfig:
         pv_min_power_kw=float(opts[CONF_PV_MIN_POWER_KW]),
         pv_battery_share=float(opts[CONF_PV_BATTERY_SHARE]),
         export_allowed=bool(opts[CONF_EXPORT_ALLOWED]),
+        cycle_cost=float(opts[CONF_CYCLE_COST]),
     )
 
 
@@ -147,6 +183,24 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         self.pv_today_entity: str | None = opts.get(CONF_PV_FORECAST_TODAY_ENTITY)
         self.pv_tomorrow_entity: str | None = opts.get(CONF_PV_FORECAST_TOMORROW_ENTITY)
         self._pv_producing = False
+        self.phase_entities: list[str] = list(opts.get(CONF_PHASE_ENTITIES) or [])
+        self.voltage_entities: list[str] = list(opts.get(CONF_GRID_VOLTAGE_ENTITIES) or [])
+        self.battery_power_entity: str | None = opts.get(CONF_BATTERY_POWER_ENTITY)
+        self.load_power_entity: str | None = opts.get(CONF_LOAD_POWER_ENTITY)
+        self.load_energy_entity: str | None = opts.get(CONF_LOAD_ENERGY_ENTITY)
+        self.grid_energy_entity: str | None = opts.get(CONF_GRID_ENERGY_ENTITY)
+        self.storm_entity: str | None = opts.get(CONF_STORM_ENTITY)
+        self.storm_reserve = float(opts[CONF_STORM_RESERVE])
+        self.fuse_amps = float(opts[CONF_FUSE_AMPS])
+        self.grid_voltage = float(opts[CONF_GRID_VOLTAGE])
+        self.fuse_margin = float(opts[CONF_FUSE_MARGIN])
+        self.battery_voltage = float(opts[CONF_BATTERY_VOLTAGE])
+        self.surplus_on = float(opts[CONF_SURPLUS_ON_SOC])
+        self.surplus_off = float(opts[CONF_SURPLUS_OFF_SOC])
+        self._surplus = False
+        self._outage: bool | None = None
+        self._limit_bucket: int | None = None
+        self.savings = Savings()
         self._slots: list[PriceSlot] = []
         self._last_fetch: datetime | None = None
         self._last_attempt: datetime | None = None
@@ -179,6 +233,8 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             self._last_usage_fetch = _dt(data.get("last_usage_fetch"))
             self._year_months = [DayUsage.from_dict(d) for d in data.get("months", [])]
             self._last_year_fetch = _dt(data.get("last_year_fetch"))
+            if data.get("savings"):
+                self.savings = Savings.from_dict(data["savings"])
             now = dt_util.utcnow()
             for ts in data.get("requests", []):
                 moment = _dt(ts)
@@ -205,6 +261,7 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             ),
             "requests": [t.isoformat() for t in self.api.request_log],
             "months": [d.as_dict() for d in self._year_months],
+            "savings": self.savings.as_dict(),
             "last_year_fetch": (
                 self._last_year_fetch.isoformat() if self._last_year_fetch else None
             ),
@@ -236,6 +293,51 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
     def read_soc(self) -> float | None:
         """Aktualny stan naładowania magazynu (%) lub None."""
         return self._read_number(self.soc_entity)
+
+    def _state_unit(self, entity_id: str) -> tuple[float | None, str | None]:
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            return None, None
+        try:
+            return float(state.state), state.attributes.get("unit_of_measurement")
+        except ValueError:
+            return None, None
+
+    def read_phase_amps(self) -> list[float | None]:
+        """Prądy faz z licznika (czujniki prądu A albo mocy W/kW)."""
+        return [
+            to_amps(*self._state_unit(e), self.grid_voltage) for e in self.phase_entities
+        ]
+
+    def read_voltages(self) -> list[float | None]:
+        return [self._read_number(e) for e in self.voltage_entities]
+
+    def storm_active(self) -> bool:
+        """Czy aktywne jest ostrzeżenie (np. burzowe) podnoszące rezerwę."""
+        if not self.storm_entity:
+            return False
+        state = self.hass.states.get(self.storm_entity)
+        if state is None:
+            return False
+        value = str(state.state).lower()
+        if value in ("off", "0", "0.0", "unknown", "unavailable", "none", "", "false", "brak"):
+            return False
+        return True
+
+    def compute_grid_limit(self, mode: Mode | None) -> GridLimit:
+        charging_w = 0.0
+        if mode == Mode.CHARGE and self.battery_power_entity:
+            power = self._read_number(self.battery_power_entity, "kW")
+            if power is not None:
+                charging_w = abs(power) * 1000
+        return grid_charge_limit(
+            self.read_phase_amps(),
+            self.fuse_amps,
+            self.grid_voltage,
+            self.fuse_margin,
+            charging_w,
+            self.cfg.charge_power_kw * 1000,
+        )
 
     def read_pv(self) -> PvState:
         """Bieżąca produkcja i prognoza PV."""
@@ -277,8 +379,25 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         soc = self.read_soc()
         self._discharge_locked = update_discharge_lock(self._discharge_locked, soc, self.cfg)
         pv = self.read_pv()
-        planned = make_plan(self._slots, now, soc, self.cfg, self._discharge_locked, pv)
-        plan = apply_override(planned, self.override, soc, self.cfg, self._discharge_locked)
+        storm = self.storm_active()
+        cfg = self.cfg
+        if storm and self.storm_reserve > cfg.min_soc:
+            # Ostrzeżenie: podnosimy rezerwę, której nie zużywamy na oszczędzanie
+            cfg = replace(cfg, min_soc=self.storm_reserve)
+            self._discharge_locked = update_discharge_lock(self._discharge_locked, soc, cfg)
+        planned = make_plan(self._slots, now, soc, cfg, self._discharge_locked, pv)
+        plan = apply_override(planned, self.override, soc, cfg, self._discharge_locked)
+        self._outage = grid_outage(self.read_voltages(), OUTAGE_VOLTAGE)
+        if self._outage:
+            plan = outage_plan(plan, soc)
+        current = plan.current
+        price = current.buy if current else None
+        self._surplus = update_surplus(
+            self._surplus, soc, pv.producing, price, self.surplus_on, self.surplus_off
+        )
+        grid_limit = self.compute_grid_limit(plan.mode)
+        self._limit_bucket = round(grid_limit.limit_w / 100)
+        self._update_savings(price)
         usage = None
         year = None
         today = dt_util.now().date()
@@ -304,7 +423,28 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             last_usage_fetch=self._last_usage_fetch,
             api_requests_last_hour=self.api.requests_last_hour(),
             window_hours=self.window_hours,
+            grid_limit=grid_limit,
+            battery_voltage=self.battery_voltage,
+            surplus=self._surplus,
+            surplus_kw=surplus_power(
+                pv.power_kw, self._read_number(self.load_power_entity, "kW")
+            ),
+            outage=self._outage,
+            storm_active=storm,
+            effective_min_soc=cfg.min_soc,
+            savings=replace(self.savings),
         )
+
+    def _update_savings(self, price: float | None) -> None:
+        if not (self.load_energy_entity and self.grid_energy_entity):
+            return
+        self.savings.add(
+            self._read_number(self.load_energy_entity, "kWh"),
+            self._read_number(self.grid_energy_entity, "kWh"),
+            price,
+            dt_util.now().date(),
+        )
+        self._save()
 
     def _needs_usage(self, now: datetime) -> bool:
         if self._last_usage_attempt and now - self._last_usage_attempt < timedelta(
@@ -474,6 +614,63 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
 
             entry.async_on_unload(
                 async_track_state_change_event(self.hass, watched, _state_changed)
+            )
+
+        if self.storm_entity:
+            watched_extra = [self.storm_entity]
+        else:
+            watched_extra = []
+        if watched_extra:
+
+            @callback
+            def _storm_changed(event: Event[EventStateChangedData]) -> None:
+                self.async_recompute()
+
+            entry.async_on_unload(
+                async_track_state_change_event(self.hass, watched_extra, _storm_changed)
+            )
+
+        if self.phase_entities:
+
+            @callback
+            def _phase_changed(event: Event[EventStateChangedData]) -> None:
+                # Pomiary faz zmieniają się co sekundę – przeliczamy tylko, gdy limit
+                # ładowania zmieni się o co najmniej 100 W.
+                if self.data is None:
+                    return
+                limit = self.compute_grid_limit(self.data.plan.mode)
+                if round(limit.limit_w / 100) != self._limit_bucket:
+                    self.async_recompute()
+
+            entry.async_on_unload(
+                async_track_state_change_event(
+                    self.hass, self.phase_entities, _phase_changed
+                )
+            )
+
+        if self.voltage_entities:
+
+            @callback
+            def _voltage_changed(event: Event[EventStateChangedData]) -> None:
+                if grid_outage(self.read_voltages(), OUTAGE_VOLTAGE) != self._outage:
+                    self.async_recompute()
+
+            entry.async_on_unload(
+                async_track_state_change_event(
+                    self.hass, self.voltage_entities, _voltage_changed
+                )
+            )
+
+        energy = [e for e in (self.load_energy_entity, self.grid_energy_entity) if e]
+        if len(energy) == 2:
+
+            @callback
+            def _energy_changed(event: Event[EventStateChangedData]) -> None:
+                cur = self.data.plan.current if self.data else None
+                self._update_savings(cur.buy if cur else None)
+
+            entry.async_on_unload(
+                async_track_state_change_event(self.hass, energy, _energy_changed)
             )
 
         if self.pv_power_entity:

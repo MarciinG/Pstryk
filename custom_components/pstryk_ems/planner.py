@@ -39,6 +39,7 @@ class Mode(StrEnum):
     BATTERY = "battery"
     HOLD = "hold"
     AUTO = "auto"
+    OUTAGE = "outage"
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,7 @@ class PlannerConfig:
     pv_min_power_kw: float = 0.3  # powyżej tej mocy uznajemy, że panele produkują
     pv_battery_share: float = 50  # jaka część prognozy PV trafi do magazynu (%)
     export_allowed: bool = True  # False = nadwyżki PV nie można oddać do sieci
+    cycle_cost: float = 0.0  # koszt zużycia magazynu na 1 kWh przepuszczoną przez magazyn
 
 
 @dataclass(frozen=True)
@@ -286,7 +288,11 @@ def make_plan(
 
     candidates = [s for s in window if is_cheap(s)]
     if target is not None:
-        candidates = [s for s in candidates if s.buy <= target * eff - cfg.min_spread]
+        candidates = [
+            s
+            for s in candidates
+            if s.buy <= target * eff - cfg.min_spread - cfg.cycle_cost
+        ]
     hours_needed = None
     pv_kwh = 0.0
     pv_covers = False
@@ -321,7 +327,11 @@ def make_plan(
         else:
             later = [s.buy for s in horizon if s.start > current.start]
             recharge = min(later) if later else None
-        min_worth = None if recharge is None else recharge / eff + cfg.min_spread
+        min_worth = (
+            None
+            if recharge is None
+            else recharge / eff + cfg.min_spread + cfg.cycle_cost
+        )
         d_candidates = [
             s
             for s in window_d
@@ -401,7 +411,10 @@ def make_plan(
         else:
             mode, reason = Mode.CHARGE, f"Tanio: {current.buy:.2f} {_unit()}{soc_txt}"
     elif is_cheap(current):
-        if target is not None and current.buy > target * eff - cfg.min_spread:
+        if (
+            target is not None
+            and current.buy > target * eff - cfg.min_spread - cfg.cycle_cost
+        ):
             reason = "Tanio, ale różnica cen zbyt mała, by opłacało się ładować"
         elif pv_covers:
             reason = (
@@ -453,6 +466,7 @@ def _unit() -> str:
 
 
 _OVERRIDE_NAMES = {
+    Mode.OUTAGE: "awaria sieci",
     Mode.CHARGE: "ładowanie z sieci",
     Mode.BATTERY: "zasilanie z magazynu",
     Mode.HOLD: "magazyn czeka",
@@ -522,3 +536,21 @@ def cheapest_window(
         if best is None or total < best[1]:
             best = (window, total)
     return best
+
+
+def outage_plan(plan: Plan, soc: float | None) -> Plan:
+    """Brak napięcia w sieci: falownik sam zasila dom z magazynu i paneli."""
+    soc_txt = f" (SoC {soc:.0f}%)" if soc is not None else ""
+    return Plan(
+        mode=Mode.OUTAGE,
+        reason=f"Brak napięcia w sieci – dom zasilany z magazynu i paneli{soc_txt}",
+        current=plan.current,
+        cheap_threshold=plan.cheap_threshold,
+        expensive_threshold=plan.expensive_threshold,
+        target_price=plan.target_price,
+        pv_to_battery_kwh=plan.pv_to_battery_kwh,
+        pv_overflow_kwh=plan.pv_overflow_kwh,
+        charge_slots=[],
+        discharge_slots=[],
+        schedule=plan.schedule,
+    )

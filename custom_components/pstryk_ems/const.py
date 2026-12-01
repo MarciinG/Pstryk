@@ -37,6 +37,26 @@ CONF_PV_MIN_POWER_KW = "pv_min_power_kw"
 CONF_PV_BATTERY_SHARE = "pv_battery_share"
 CONF_EXPORT_ALLOWED = "export_allowed"
 CONF_WINDOW_HOURS = "window_hours"
+# Koszt zużycia magazynu
+CONF_CYCLE_COST = "cycle_cost"
+# Przyłącze i licznik
+CONF_PHASE_ENTITIES = "phase_entities"
+CONF_FUSE_AMPS = "fuse_amps"
+CONF_GRID_VOLTAGE = "grid_voltage"
+CONF_FUSE_MARGIN = "fuse_margin"
+CONF_BATTERY_POWER_ENTITY = "battery_power_entity"
+CONF_BATTERY_VOLTAGE = "battery_voltage"
+CONF_GRID_VOLTAGE_ENTITIES = "grid_voltage_entities"
+# Nadwyżka PV
+CONF_LOAD_POWER_ENTITY = "load_power_entity"
+CONF_SURPLUS_ON_SOC = "surplus_on_soc"
+CONF_SURPLUS_OFF_SOC = "surplus_off_soc"
+# Oszczędności
+CONF_LOAD_ENERGY_ENTITY = "load_energy_entity"
+CONF_GRID_ENERGY_ENTITY = "grid_energy_entity"
+# Rezerwa awaryjna
+CONF_STORM_ENTITY = "storm_entity"
+CONF_STORM_RESERVE = "storm_reserve"
 
 # Sposoby wyznaczania progów taniej/drogiej energii
 THRESHOLD_FLAGS = "flags"  # flagi is_cheap / is_expensive od Pstryka
@@ -71,6 +91,21 @@ DEFAULT_OPTIONS: dict = {
     CONF_PV_BATTERY_SHARE: 50,
     CONF_EXPORT_ALLOWED: True,
     CONF_WINDOW_HOURS: 3,
+    CONF_CYCLE_COST: 0.15,
+    CONF_PHASE_ENTITIES: [],
+    CONF_FUSE_AMPS: 20,
+    CONF_GRID_VOLTAGE: 230,
+    CONF_FUSE_MARGIN: 10,
+    CONF_BATTERY_POWER_ENTITY: None,
+    CONF_BATTERY_VOLTAGE: 51.2,
+    CONF_GRID_VOLTAGE_ENTITIES: [],
+    CONF_LOAD_POWER_ENTITY: None,
+    CONF_SURPLUS_ON_SOC: 95,
+    CONF_SURPLUS_OFF_SOC: 90,
+    CONF_LOAD_ENERGY_ENTITY: None,
+    CONF_GRID_ENERGY_ENTITY: None,
+    CONF_STORM_ENTITY: None,
+    CONF_STORM_RESERVE: 50,
 }
 
 ENTITY_OPTIONS = (
@@ -78,7 +113,16 @@ ENTITY_OPTIONS = (
     "pv_power_entity",
     "pv_forecast_today_entity",
     "pv_forecast_tomorrow_entity",
+    "battery_power_entity",
+    "load_power_entity",
+    "load_energy_entity",
+    "grid_energy_entity",
+    "storm_entity",
 )
+MULTI_ENTITY_OPTIONS = ("phase_entities", "grid_voltage_entities")
+
+# Napięcie (V), poniżej którego uznajemy, że w fazie nie ma sieci
+OUTAGE_VOLTAGE = 150
 
 # Jak często koordynator "budzi się" (przeliczenie planu, ewentualne pobranie cen)
 UPDATE_INTERVAL_MINUTES = 15

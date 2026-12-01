@@ -39,7 +39,11 @@ Logo integracji wyświetla się w Home Assistancie od wersji 2026.3.
    Klucz jest dostępny dla klientów Pstryka z aktywną umową. Bez umowy API odrzuca zapytania.
 2. HA → Ustawienia → Urządzenia i usługi → Dodaj integrację → **Pstryk Energy Manager**
    → wklej klucz.
-3. Kliknij **Konfiguruj** przy integracji i ustaw strategię:
+3. Kliknij **Konfiguruj** przy integracji. Ustawienia są w menu kategorii: *Ceny i progi*,
+   *Magazyn energii*, *Panele PV i nadwyżka*, *Przyłącze i licznik*, *Oszczędności*,
+   *Awaria sieci i rezerwa*. Każdą kategorię zapisujesz osobno.
+
+Najważniejsze opcje:
 
 | Opcja | Znaczenie |
 |---|---|
@@ -57,6 +61,12 @@ Logo integracji wyświetla się w Home Assistancie od wersji 2026.3.
 | Prognoza PV dziś / jutro | sensory kWh, np. z Forecast.Solar albo Solcast; patrz sekcja *Panele PV* |
 | Część prognozy PV do magazynu (domyślnie 50%) | ile z prognozowanej produkcji realnie trafi do magazynu, bo resztę zużyje dom |
 | Mogę oddawać nadwyżkę PV do sieci | **wyłącz**, jeśli instalacja nie oddaje energii do sieci (blokada eksportu); patrz niżej |
+| Koszt zużycia magazynu (domyślnie 0,15 zł/kWh) | zużycie baterii na każdą kWh przepuszczoną przez magazyn; wliczane do opłacalności ładowania z sieci i rozładowania w godzinach pośrednich |
+| Pomiar faz, zabezpieczenie, zapas | prąd/moc L1–L3 z licznika na przyłączu i zabezpieczenie przedlicznikowe – do wyliczenia bezpiecznej mocy ładowania |
+| Nadwyżka PV: włącz od / wyłącz poniżej SoC | kiedy sygnalizować nadwyżkę energii z paneli (domyślnie 95% / 90%) |
+| Liczniki energii domu i sieci | do liczenia oszczędności |
+| Napięcie faz sieci | do wykrywania awarii sieci |
+| Encja ostrzeżenia, rezerwa przy ostrzeżeniu | np. ostrzeżenie burzowe – wtedy magazyn trzyma wyższą rezerwę |
 
 ### Panele PV
 
@@ -127,6 +137,63 @@ i tak doładuje go z sieci za 0,45 zł.
    oszczędnie (start, po 13:00 do skutku o ceny na jutro, co ~6 h), więc limity Pstryka
    nie są problemem.
 
+## Instalacja wyspowa z magazynem – zalecany układ
+
+Dla falownika wyspowego (off-grid) z wejściem z sieci, magazynem LiFePO4 i panelami:
+
+- **Jeden licznik trójfazowy (np. Eastron SDM630) na przyłączu**, za licznikiem zakładu
+  energetycznego. Mierzy cały pobór z sieci (prąd, moc i napięcie każdej fazy, energię).
+  Falownik wyspowy nie potrzebuje go do pracy, więc Home Assistant może być jedynym
+  urządzeniem odpytującym licznik po RS485 (np. przez bramkę RS485↔Ethernet i integrację
+  Modbus). Drugi licznik po stronie falownika zwykle nie jest potrzebny, bo falownik
+  sam podaje moc zużycia domu, paneli i magazynu.
+- **Z licznika na przyłączu** podłącz w integracji: prądy L1–L3 (*Przyłącze i licznik*),
+  napięcia L1–L3 (*Awaria sieci*) i energię pobraną z sieci (*Oszczędności*).
+- **Z falownika:** SoC, moc magazynu, moc paneli, moc i energię zużycia domu.
+
+### Ochrona przyłącza
+
+Ładowanie magazynu z sieci razem z obciążeniem domu nie może przekroczyć zabezpieczenia
+przedlicznikowego (np. 3×20 A przy mocy przyłączeniowej 12,5 kW). Integracja co chwilę
+liczy zapas w najbardziej obciążonej fazie i podaje go w czujniku
+`sensor.pstryk_grid_charge_limit` (W, a w atrybucie `charge_current_a` także jako prąd
+ładowania magazynu). Blueprint sterowania magazynem może automatycznie ustawiać tę wartość
+w falowniku – wskaż w nim encję maks. prądu/mocy ładowania z sieci.
+
+### Nadwyżka PV do konkretnego odbiornika
+
+Bez oddawania do sieci falownik przy pełnym magazynie **ogranicza produkcję paneli** –
+tej energii nie widać w pomiarach i po prostu przepada. Integracja rozpoznaje nadwyżkę
+po wysokim SoC przy produkcji PV (lub ujemnej cenie): `binary_sensor.pstryk_pv_surplus`.
+
+Blueprint **Pstryk – nadwyżka PV do odbiornika** włącza wtedy wybrany odbiornik:
+- **grzałka w buforze CWU / bojler** – przez przekaźnik lub stycznik (np. Shelly Pro);
+  z czujnikiem temperatury wyłączy się po osiągnięciu zadanej temperatury;
+- **ładowarka auta** – włączanie ładowania i dobór prądu do nadwyżki (encja prądu
+  ładowania z integracji ładowarki);
+- **kilka odbiorników** – kilka automatyzacji z różnym minimalnym SoC, np. CWU od 95%,
+  auto od 97%. Ten z niższym progiem ma pierwszeństwo.
+
+Gdy odbiornik zacznie pobierać więcej, niż dają panele, magazyn zacznie się rozładowywać,
+SoC spadnie poniżej progu i odbiornik się wyłączy (z histerezą i minimalnym czasem pracy).
+
+### Rezerwa awaryjna
+
+Minimalny SoC (domyślnie 25%) to energia, której integracja **nie zużywa na oszczędzanie**
+przy drogich godzinach. Dzięki temu jest dostępna, gdy zabraknie prądu w sieci. **Podczas
+awarii falownik rozładowuje magazyn do własnego, sprzętowego progu** (np. 10%) – integracja
+tego nie ogranicza. Gdy aktywne jest ostrzeżenie (np. burzowe), rezerwa rośnie do wartości
+z ustawień (domyślnie 50%), żeby przed możliwą awarią było więcej energii.
+
+Gdy napięcie zniknie we wszystkich fazach, tryb magazynu zmienia się na `outage`
+(*Awaria sieci*), a blueprint może wykonać dodatkowe akcje, np. wyłączyć duże odbiorniki.
+
+### Oszczędności
+
+`(energia zużyta przez dom − energia pobrana z sieci) × cena w danej godzinie`, dziennie,
+miesięcznie, rocznie i łącznie. Uwzględnia panele i magazyn; ładowanie z sieci obniża
+oszczędności w chwili ładowania i podnosi je, gdy magazyn zasila dom w drogich godzinach.
+
 ## Encje
 
 ### Magazyn energii
@@ -138,6 +205,11 @@ i tak doładuje go z sieci za 0,45 zł.
 | `switch.pstryk_automatic_control` | włącza/wyłącza wykonywanie trybu przez blueprint (wskaż go w blueprincie) |
 | `sensor.pstryk_next_charge`, `sensor.pstryk_next_discharge` | kiedy najbliższe ładowanie z sieci / zasilanie z magazynu |
 | `binary_sensor.pstryk_charge_from_grid`, `binary_sensor.pstryk_use_battery` | wygodne „przełączniki” do własnych automatyzacji |
+| `sensor.pstryk_grid_charge_limit` | bezpieczna moc ładowania z sieci (W); atrybuty `charge_current_a`, `headroom_per_phase_w` |
+| `binary_sensor.pstryk_pv_surplus`, `sensor.pstryk_pv_surplus_power` | nadwyżka energii z paneli i jej szacowana moc |
+| `binary_sensor.pstryk_grid_outage` | awaria sieci (brak napięcia we wszystkich fazach) |
+| `binary_sensor.pstryk_storm_reserve` | aktywna podwyższona rezerwa (ostrzeżenie) |
+| `sensor.pstryk_savings_today`, `_month`, `_year`, `_total`, `sensor.pstryk_own_energy_today` | oszczędności dzięki panelom i magazynowi; energia z własnych źródeł dziś |
 
 ### Ceny
 
@@ -249,6 +321,17 @@ use_blueprint:
 Jeśli wolisz pisać automatyzacje samodzielnie, wystarczy wyzwalacz na zmianę stanu
 `sensor.pstryk_battery_mode` albo na `binary_sensor.pstryk_charge_from_grid` /
 `binary_sensor.pstryk_use_battery`.
+
+## Blueprinty
+
+| Blueprint | Co robi |
+|---|---|
+| **Pstryk – sterowanie magazynem energii** | akcje falownika dla trybów `charge` / `battery` / `hold` / `auto` / `outage`; opcjonalnie ustawia bezpieczny prąd/moc ładowania z sieci |
+| **Pstryk – nadwyżka PV do odbiornika** | grzałka CWU, bojler, ładowarka auta przy nadwyżce z paneli lub ujemnej cenie |
+| **Pstryk – powiadomienia** | ceny na jutro, ujemne ceny, niski poziom magazynu, awaria sieci i jej koniec, błąd integracji |
+
+Import: Ustawienia → Automatyzacje i sceny → Blueprinty → *Importuj blueprint* → link do
+pliku w katalogu `blueprints/automation/pstryk_ems/` na GitHubie.
 
 ## Gotowe karty
 

@@ -3,6 +3,20 @@
 Nowe wydanie tworzy się automatycznie po zmianie wersji w
 `custom_components/pstryk_ems/manifest.json`. Opis wydania pochodzi z sekcji poniżej.
 
+## [0.1.0]
+
+### Nowości
+- Ochrona przyłącza: bezpieczna moc ładowania z sieci liczona z pomiaru faz (np. SDM630) i zabezpieczenia przedlicznikowego; blueprint może ustawiać ją w falowniku
+- Nadwyżka PV: czujnik nadwyżki i jej mocy oraz nowy blueprint włączający grzałkę CWU, bojler lub ładowarkę auta (z doborem prądu)
+- Koszt zużycia magazynu wliczany do opłacalności ładowania z sieci
+- Wykrywanie awarii sieci (tryb `outage`) i podwyższona rezerwa przy ostrzeżeniu (np. burzowym)
+- Oszczędności dzięki panelom i magazynowi: dziś / miesiąc / rok / łącznie
+- Blueprint powiadomień: ceny na jutro, ujemne ceny, niski SoC, awaria sieci, błąd integracji
+- Ustawienia podzielone na kategorie (menu)
+
+### Uwaga przy aktualizacji
+- Nowe ustawienia mają wartości domyślne – uzupełnij je w *Konfiguruj*, gdy będziesz mieć licznik i falownik.
+
 ## [0.0.3]
 
 ### Nowości

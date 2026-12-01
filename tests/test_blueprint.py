@@ -56,3 +56,85 @@ async def test_blueprint_runs_actions(hass: HomeAssistant, warsaw, aioclient_moc
         {"entity_id": "automation.automation_0", "skip_condition": False}, blocking=True)
     await hass.async_block_till_done()
     assert hass.states.get("input_text.last").state == "x"
+
+
+BP_DIR = Path(__file__).parent.parent / "blueprints/automation/pstryk_ems"
+
+
+def _install_blueprints(hass):
+    dest = Path(hass.config.path("blueprints/automation/pstryk_ems"))
+    dest.mkdir(parents=True, exist_ok=True)
+    for f in BP_DIR.glob("*.yaml"):
+        shutil.copy(f, dest / f.name)
+
+
+async def test_blueprints_charge_power_surplus_and_notify(hass, warsaw, aioclient_mock, freezer):
+    from homeassistant.core import ServiceCall
+
+    _install_blueprints(hass)
+    hass.states.async_set("sensor.battery_soc", "96")
+    hass.states.async_set("sensor.pv_power", "3000", {"unit_of_measurement": "W"})
+    for i, a in enumerate((10, 2, 2), 1):
+        hass.states.async_set(f"sensor.i{i}", str(a), {"unit_of_measurement": "A"})
+    for i in (1, 2, 3):
+        hass.states.async_set(f"sensor.v{i}", "230", {"unit_of_measurement": "V"})
+    hass.states.async_set("sensor.cwu_temp", "50", {"unit_of_measurement": "°C"})
+    _mock_api(aioclient_mock, freezer, 2)  # 02:10 – tanio
+    await _setup(hass, {
+        "soc_entity": "sensor.battery_soc",
+        "pv_power_entity": "sensor.pv_power",
+        "phase_entities": ["sensor.i1", "sensor.i2", "sensor.i3"],
+        "grid_voltage_entities": ["sensor.v1", "sensor.v2", "sensor.v3"],
+        "charge_power_kw": 10,
+        "max_soc": 100,
+    })
+    calls: list[ServiceCall] = []
+    hass.services.async_register("notify", "test_phone", lambda call: calls.append(call))
+    assert await async_setup_component(hass, "input_number", {"input_number": {
+        "charge_amps": {"min": 0, "max": 200, "step": 1}}})
+    assert await async_setup_component(hass, "input_boolean", {"input_boolean": {"cwu": {}}})
+    assert await async_setup_component(hass, "automation", {"automation": [
+        {"id": "bat", "use_blueprint": {"path": "pstryk_ems/battery_control.yaml", "input": {
+            "mode_sensor": "sensor.pstryk_battery_mode",
+            "charge_power_entity": "input_number.charge_amps",
+            "charge_power_unit": "A"}}},
+        {"id": "cwu", "use_blueprint": {"path": "pstryk_ems/pv_surplus_load.yaml", "input": {
+            "soc_sensor": "sensor.battery_soc", "load_switch": "input_boolean.cwu",
+            "temp_sensor": "sensor.cwu_temp", "max_temp": 60,
+            "min_on_minutes": 0, "min_off_minutes": 0}}},
+        {"id": "ntf", "use_blueprint": {"path": "pstryk_ems/notifications.yaml", "input": {
+            "notify_service": "notify.test_phone"}}},
+    ]})
+    await hass.async_block_till_done()
+    assert all(s.state == "on" for s in hass.states.async_all("automation"))
+
+    # Tryb ładowania (SoC 96 < 100, ale PV produkuje -> hold). Wyłączamy PV:
+    hass.states.async_set("sensor.pv_power", "0", {"unit_of_measurement": "W"})
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.pstryk_battery_mode").state == "charge"
+    await hass.services.async_call("automation", "trigger",
+        {"entity_id": "automation.pstryk_sterowanie_magazynem_energii", "skip_condition": False},
+        blocking=True)
+    await hass.async_block_till_done()
+    limit = hass.states.get("sensor.pstryk_grid_charge_limit")
+    expected = int(limit.attributes["charge_current_a"])
+    assert float(hass.states.get("input_number.charge_amps").state) == expected
+
+    # Nadwyżka PV: PV produkuje, SoC 96% -> grzałka CWU włączona
+    hass.states.async_set("sensor.pv_power", "3000", {"unit_of_measurement": "W"})
+    await hass.async_block_till_done()
+    assert hass.states.get("binary_sensor.pstryk_pv_surplus").state == "on"
+    await hass.async_block_till_done()
+    assert hass.states.get("input_boolean.cwu").state == "on"
+    # Bufor nagrzany -> wyłączenie
+    hass.states.async_set("sensor.cwu_temp", "61", {"unit_of_measurement": "°C"})
+    hass.states.async_set("sensor.battery_soc", "97")
+    await hass.async_block_till_done()
+    assert hass.states.get("input_boolean.cwu").state == "off"
+
+    # Awaria sieci -> powiadomienie
+    for i in (1, 2, 3):
+        hass.states.async_set(f"sensor.v{i}", "0", {"unit_of_measurement": "V"})
+    await hass.async_block_till_done()
+    await hass.async_block_till_done()
+    assert any(c.data["title"] == "Awaria sieci" for c in calls)

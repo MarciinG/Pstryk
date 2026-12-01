@@ -1,0 +1,160 @@
+blueprint:
+  name: Pstryk – nadwyżka PV do odbiornika
+  description: >
+    Włącza odbiornik (np. grzałkę w buforze CWU, bojler, ładowarkę auta), gdy jest
+    nadwyżka energii z paneli (magazyn prawie pełny przy produkcji PV) albo ujemna cena.
+
+
+    • Kilka odbiorników = kilka automatyzacji z różnym **minimalnym SoC** – np. CWU od 95%,
+    auto od 97%. Ten z niższym progiem ma pierwszeństwo.
+
+    • Opcjonalny czujnik temperatury wyłącza grzałkę po osiągnięciu zadanej temperatury.
+
+    • Dla ładowarki auta można podać encję prądu ładowania – będzie dobierany do nadwyżki.
+  domain: automation
+  input:
+    surplus_sensor:
+      name: Czujnik nadwyżki PV
+      default: binary_sensor.pstryk_pv_surplus
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+    soc_sensor:
+      name: Czujnik SoC magazynu
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    load_switch:
+      name: Odbiornik (przełącznik / przekaźnik / stycznik)
+      selector:
+        entity:
+          filter:
+            - domain: [switch, input_boolean, light, climate, water_heater]
+    min_soc:
+      name: Minimalny SoC dla tego odbiornika
+      description: Wyłącza się 3 punkty procentowe niżej (histereza).
+      default: 95
+      selector:
+        number: { min: 0, max: 100, unit_of_measurement: "%" }
+    temp_sensor:
+      name: Czujnik temperatury (opcjonalny, np. bufor CWU)
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    max_temp:
+      name: Maksymalna temperatura
+      default: 70
+      selector:
+        number: { min: 20, max: 95, unit_of_measurement: "°C" }
+    min_on_minutes:
+      name: Minimalny czas pracy
+      default: 10
+      selector:
+        number: { min: 0, max: 120, unit_of_measurement: min }
+    min_off_minutes:
+      name: Minimalny czas przerwy
+      default: 5
+      selector:
+        number: { min: 0, max: 120, unit_of_measurement: min }
+    ev_current_entity:
+      name: Prąd ładowania auta (opcjonalny, encja number ładowarki)
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: [number, input_number]
+    ev_phases:
+      name: Liczba faz ładowania auta
+      default: 3
+      selector:
+        number: { min: 1, max: 3 }
+    ev_min_amps:
+      name: Minimalny prąd ładowania auta
+      default: 6
+      selector:
+        number: { min: 6, max: 32, unit_of_measurement: A }
+    ev_max_amps:
+      name: Maksymalny prąd ładowania auta
+      default: 16
+      selector:
+        number: { min: 6, max: 32, unit_of_measurement: A }
+    surplus_power_sensor:
+      name: Czujnik mocy nadwyżki
+      default: sensor.pstryk_pv_surplus_power
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+
+mode: queued
+max: 3
+
+variables:
+  surplus_sensor: !input surplus_sensor
+  soc_sensor: !input soc_sensor
+  load: !input load_switch
+  min_soc: !input min_soc
+  temp_sensor: !input temp_sensor
+  max_temp: !input max_temp
+  min_on: !input min_on_minutes
+  min_off: !input min_off_minutes
+  ev_current: !input ev_current_entity
+  ev_phases: !input ev_phases
+  ev_min: !input ev_min_amps
+  ev_max: !input ev_max_amps
+  surplus_power_sensor: !input surplus_power_sensor
+  is_on: "{{ states(load) in ['on', 'heat', 'eco', 'electric', 'performance'] }}"
+  since: >
+    {{ (as_timestamp(now()) - as_timestamp(states[load].last_changed)) / 60
+       if states[load] is defined else 9999 }}
+  soc: "{{ states(soc_sensor) | float(0) }}"
+  hot: >
+    {{ temp_sensor not in ['', none] and states(temp_sensor) | is_number
+       and states(temp_sensor) | float >= max_temp | float }}
+  want_on: >
+    {{ is_state(surplus_sensor, 'on') and soc | float >= min_soc | float and not hot }}
+  must_off: >
+    {{ hot or is_state(surplus_sensor, 'off') or soc | float < min_soc | float - 3 }}
+
+triggers:
+  - trigger: state
+    entity_id: !input surplus_sensor
+  - trigger: state
+    entity_id: !input soc_sensor
+  - trigger: time_pattern
+    minutes: "/5"
+
+actions:
+  - choose:
+      - conditions: "{{ not is_on and want_on and since | float >= min_off | float }}"
+        sequence:
+          - action: "{{ load.split('.')[0] }}.turn_on"
+            target:
+              entity_id: "{{ load }}"
+      - conditions: "{{ is_on and must_off and (hot or since | float >= min_on | float) }}"
+        sequence:
+          - action: "{{ load.split('.')[0] }}.turn_off"
+            target:
+              entity_id: "{{ load }}"
+  # Dobór prądu ładowania auta do nadwyżki
+  - if: "{{ ev_current not in ['', none] and is_on and not must_off }}"
+    then:
+      - variables:
+          surplus_w: "{{ states(surplus_power_sensor) | float(-1) }}"
+          amps: >
+            {% if surplus_w | float < 0 %}{{ ev_max }}
+            {% else %}
+              {% set a = (surplus_w | float / (230 * ev_phases | int)) | int %}
+              {{ [[a, ev_min | int] | max, ev_max | int] | min }}
+            {% endif %}
+      - if: "{{ states(ev_current) | float(0) != amps | float }}"
+        then:
+          - action: "{{ ev_current.split('.')[0] }}.set_value"
+            target:
+              entity_id: "{{ ev_current }}"
+            data:
+              value: "{{ amps }}"

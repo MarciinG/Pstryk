@@ -202,3 +202,60 @@ def test_summarize_year_with_export():
     # Miesiące z poprzedniego roku są pomijane
     old = [DayUsage(date(2025, 12, 1), 999.0, 0.0, 999.0, 0.0)]
     assert summarize_year(old, date(2026, 1, 5), None).cost == 0
+
+
+async def test_grid_outage_storm_limit_and_savings(hass, warsaw, aioclient_mock, freezer):
+    for i, v in enumerate((230, 231, 229), 1):
+        hass.states.async_set(f"sensor.v{i}", str(v), {"unit_of_measurement": "V"})
+    for i, a in enumerate((10, 2, 2), 1):
+        hass.states.async_set(f"sensor.i{i}", str(a), {"unit_of_measurement": "A"})
+    hass.states.async_set("sensor.battery_soc", "60")
+    hass.states.async_set("sensor.load_kwh", "100", {"unit_of_measurement": "kWh"})
+    hass.states.async_set("sensor.grid_kwh", "40", {"unit_of_measurement": "kWh"})
+    hass.states.async_set("input_boolean.storm", "off")
+    await _mock_both(aioclient_mock, freezer, 18)  # 18:10 – drogo
+    await _setup(hass, {
+        CONF_SOC_ENTITY: "sensor.battery_soc",
+        "grid_voltage_entities": ["sensor.v1", "sensor.v2", "sensor.v3"],
+        "phase_entities": ["sensor.i1", "sensor.i2", "sensor.i3"],
+        "charge_power_kw": 10,
+        "load_energy_entity": "sensor.load_kwh",
+        "grid_energy_entity": "sensor.grid_kwh",
+        "storm_entity": "input_boolean.storm",
+        "storm_reserve": 70,
+    })
+    assert hass.states.get("sensor.pstryk_battery_mode").state == "battery"
+    assert hass.states.get("binary_sensor.pstryk_grid_outage").state == "off"
+    # 20 A × 230 V × 0.9 = 4140 W; L1 = 2300 W -> zapas 1840 W × 3
+    assert hass.states.get("sensor.pstryk_grid_charge_limit").state == str(3 * 1840)
+
+    # Ostrzeżenie: rezerwa 70% > SoC 60% -> magazyn nie zasila domu
+    hass.states.async_set("input_boolean.storm", "on")
+    await hass.async_block_till_done()
+    mode = hass.states.get("sensor.pstryk_battery_mode")
+    assert mode.state == "hold" and mode.attributes["effective_min_soc"] == 70
+    assert hass.states.get("binary_sensor.pstryk_storm_reserve").state == "on"
+    hass.states.async_set("input_boolean.storm", "off")
+    await hass.async_block_till_done()
+
+    # Większe obciążenie L1 -> niższy limit
+    hass.states.async_set("sensor.i1", "16", {"unit_of_measurement": "A"})
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.pstryk_grid_charge_limit").state == str(3 * (4140 - 3680))
+
+    # Awaria sieci
+    for i in (1, 2, 3):
+        hass.states.async_set(f"sensor.v{i}", "0", {"unit_of_measurement": "V"})
+    await hass.async_block_till_done()
+    assert hass.states.get("binary_sensor.pstryk_grid_outage").state == "on"
+    assert hass.states.get("sensor.pstryk_battery_mode").state == "outage"
+
+    # Oszczędności: dom +5 kWh, sieć +1 kWh przy cenie 1.60 zł (18:00)
+    hass.states.async_set("sensor.load_kwh", "105", {"unit_of_measurement": "kWh"})
+    hass.states.async_set("sensor.grid_kwh", "41", {"unit_of_measurement": "kWh"})
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert float(hass.states.get("sensor.pstryk_savings_today").state) == pytest.approx(4 * 1.6)
+    assert float(hass.states.get("sensor.pstryk_own_energy_today").state) == pytest.approx(4)

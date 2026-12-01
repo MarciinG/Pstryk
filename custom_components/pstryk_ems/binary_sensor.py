@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
@@ -32,6 +33,7 @@ class PstrykBinaryDescription(BinarySensorEntityDescription):
     """Opis czujnika binarnego."""
 
     value_fn: Callable[[PstrykData], bool]
+    available_fn: Callable[[PstrykData], bool] | None = None
 
 
 BINARY_SENSORS: tuple[PstrykBinaryDescription, ...] = (
@@ -50,6 +52,22 @@ BINARY_SENSORS: tuple[PstrykBinaryDescription, ...] = (
         key="use_battery",
         icon="mdi:home-battery-outline",
         value_fn=lambda d: d.plan.mode == Mode.BATTERY,
+    ),
+    PstrykBinaryDescription(
+        key="pv_surplus",
+        icon="mdi:solar-power",
+        value_fn=lambda d: d.surplus,
+    ),
+    PstrykBinaryDescription(
+        key="grid_outage",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        value_fn=lambda d: bool(d.outage),
+        available_fn=lambda d: d.outage is not None,
+    ),
+    PstrykBinaryDescription(
+        key="storm_reserve",
+        icon="mdi:weather-lightning",
+        value_fn=lambda d: d.storm_active,
     ),
     PstrykBinaryDescription(
         key="tomorrow_available",
@@ -79,6 +97,11 @@ class PstrykBinarySensor(PstrykEntity, BinarySensorEntity):
         self.entity_description = description
         # Stałe identyfikatory niezależne od języka interfejsu
         self.entity_id = f"binary_sensor.pstryk_{description.key}"
+
+    @property
+    def available(self) -> bool:
+        fn = self.entity_description.available_fn
+        return super().available and (fn is None or fn(self.coordinator.data))
 
     @property
     def is_on(self) -> bool:

@@ -14,6 +14,9 @@ cards:
       - entity: select.pstryk_mode_override
       - entity: sensor.pstryk_next_charge
       - entity: sensor.pstryk_next_discharge
+      - entity: sensor.pstryk_grid_charge_limit
+      - entity: binary_sensor.pstryk_pv_surplus
+      - entity: binary_sensor.pstryk_grid_outage
   - type: glance
     title: Ceny
     entities:
@@ -38,3 +41,14 @@ cards:
         name: Koszt miesiąc
       - entity: sensor.pstryk_avg_price_paid_month
         name: Śr. cena
+  - type: glance
+    title: Oszczędności
+    entities:
+      - entity: sensor.pstryk_savings_today
+        name: Dziś
+      - entity: sensor.pstryk_savings_month
+        name: Miesiąc
+      - entity: sensor.pstryk_savings_year
+        name: Rok
+      - entity: sensor.pstryk_own_energy_today
+        name: Własna energia
