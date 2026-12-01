@@ -3,6 +3,11 @@
 Nowe wydanie tworzy się automatycznie po zmianie wersji w
 `custom_components/pstryk_ems/manifest.json`. Opis wydania pochodzi z sekcji poniżej.
 
+## [0.2.1]
+
+### Nowości
+- Przykład dla Deye SG04LP3 / SG05LP3: sterowanie przez programy Time of Use (integracja Solarman), skrypt zapisujący tylko zmienione ustawienia, gotowa automatyzacja i tabela ustawień
+
 ## [0.2.0]
 
 ### Nowości

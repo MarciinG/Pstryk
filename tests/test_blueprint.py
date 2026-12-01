@@ -180,3 +180,58 @@ async def test_srne_example_automation(hass, warsaw, aioclient_mock, freezer):
              else c.data["entity_id"][0]): c.data.get("option") for c in calls}
     assert opts["select.srne_output_priority"] == "SBU"
     assert opts["select.srne_charge_priority"] == "Tylko PV"
+
+
+async def test_deye_example_script_and_automation(hass, warsaw, aioclient_mock, freezer):
+    import yaml as pyyaml
+    from homeassistant.core import ServiceCall
+
+    base = Path(__file__).parent.parent / "examples/deye-sg04lp3"
+    _install_blueprints(hass)
+    script_cfg = pyyaml.safe_load((base / "script-deye-tou.yaml").read_text())
+    automation_cfg = pyyaml.safe_load((base / "automation-magazyn.yaml").read_text())
+    for n in range(1, 7):
+        hass.states.async_set(f"select.deye_program_{n}_charging", "Disabled")
+        hass.states.async_set(f"number.deye_program_{n}_soc", "100" if n == 1 else "25")
+    hass.states.async_set("number.deye_battery_grid_charging_current", "50",
+                          {"min": 0, "max": 350, "step": 1})
+    hass.states.async_set("sensor.deye_battery", "50")
+    _mock_api(aioclient_mock, freezer, 2)  # 02:10 – tanio
+    entry = await _setup(hass, {"soc_entity": "sensor.deye_battery", "charge_power_kw": 6})
+    calls: list[ServiceCall] = []
+    hass.services.async_register("select", "select_option", calls.append)
+    hass.services.async_register("number", "set_value", calls.append)
+    assert await async_setup_component(
+        hass, "script", {"script": {"deye_ustaw_programy_time_of_use": script_cfg}})
+    assert await async_setup_component(hass, "automation", {"automation": [automation_cfg]})
+    await hass.async_block_till_done()
+
+    await hass.services.async_call("automation", "trigger",
+        {"entity_id": "automation.pstryk_magazyn_deye", "skip_condition": False}, blocking=True)
+    await hass.async_block_till_done()
+
+    def writes():
+        out = {}
+        for c in calls:
+            eid = c.data["entity_id"]
+            eid = eid if isinstance(eid, str) else eid[0]
+            out[eid] = c.data.get("option", c.data.get("value"))
+        return out
+
+    w = writes()
+    # charge: wszystkie programy Grid + SoC 100 (program 1 już miał 100 -> bez zapisu)
+    assert all(w[f"select.deye_program_{n}_charging"] == "Grid" for n in range(1, 7))
+    assert "number.deye_program_1_soc" not in w
+    assert all(float(w[f"number.deye_program_{n}_soc"]) == 100 for n in range(2, 7))
+    assert float(w["number.deye_battery_grid_charging_current"]) == 117  # 6 kW / 51.2 V
+
+    # hold: Disabled + SoC 100
+    calls.clear()
+    for n in range(1, 7):
+        hass.states.async_set(f"select.deye_program_{n}_charging", "Grid")
+        hass.states.async_set(f"number.deye_program_{n}_soc", "100")
+    entry.runtime_data.async_set_override("hold")
+    await hass.async_block_till_done()
+    w = writes()
+    assert all(w[f"select.deye_program_{n}_charging"] == "Disabled" for n in range(1, 7))
+    assert not any(k.endswith("_soc") for k in w)  # SoC już 100 – bez zapisów

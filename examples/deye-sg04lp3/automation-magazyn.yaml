@@ -1,0 +1,30 @@
+# Automatyzacja z blueprintu "Pstryk – sterowanie magazynem energii" dla Deye SG04LP3/SG05LP3.
+# Wymaga skryptu z pliku script-deye-tou.yaml (script.deye_ustaw_programy_time_of_use).
+# Wklej w: Ustawienia → Automatyzacje → Nowa → ⋮ → Edytuj w YAML.
+alias: Pstryk – magazyn Deye
+use_blueprint:
+  path: pstryk_ems/battery_control.yaml
+  input:
+    mode_sensor: sensor.pstryk_battery_mode
+    enable_entity: switch.pstryk_automatic_control
+    # TANIO: ładowanie magazynu z sieci (i paneli) do 100%
+    charge_actions:
+      - action: script.deye_ustaw_programy_time_of_use
+        data: { charging: Grid, soc: 100 }
+    # DROGO: dom z paneli i magazynu, rozładowanie do 25% (minimum z integracji)
+    battery_actions:
+      - action: script.deye_ustaw_programy_time_of_use
+        data: { charging: Disabled, soc: 25 }
+    # POŚREDNIO: magazyn się nie rozładowuje (SoC programu 100%), ale ładuje z paneli
+    hold_actions:
+      - action: script.deye_ustaw_programy_time_of_use
+        data: { charging: Disabled, soc: 100 }
+    # Normalna autokonsumpcja (strategia „auto” w integracji)
+    auto_actions:
+      - action: script.deye_ustaw_programy_time_of_use
+        data: { charging: Disabled, soc: 25 }
+    # AWARIA: Deye sam przełącza wyjście awaryjne – tu np. wyłącz duże odbiorniki
+    outage_actions: []
+    # Bezpieczny prąd ładowania z sieci (ochrona zabezpieczenia przyłącza)
+    charge_power_entity: number.deye_battery_grid_charging_current
+    charge_power_unit: A

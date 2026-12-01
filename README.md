@@ -329,6 +329,7 @@ Jeśli wolisz pisać automatyzacje samodzielnie, wystarczy wyzwalacz na zmianę 
 | Falownik | Katalog |
 |---|---|
 | SRNE SPI-8K/10K/12K-H3P (także all-in-one 4nrgy, Anenji, Tewaycell, BetterESS) | [`examples/srne-spi-h3p`](examples/srne-spi-h3p) – konfiguracja ESPHome (RS485), automatyzacja, ustawienia integracji |
+| Deye SUN-8/10/12K-SG04LP3 / SG05LP3 (hybrydowy, 48 V) | [`examples/deye-sg04lp3`](examples/deye-sg04lp3) – integracja Solarman, skrypt programów Time of Use, automatyzacja, ustawienia integracji |
 
 ## Blueprinty
 

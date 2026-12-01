@@ -1,0 +1,49 @@
+# Skrypt: ustawia wszystkie 6 programów Time of Use falownika Deye (ha-solarman).
+# Zapisuje tylko te wartości, które się różnią – mniej zapisów do pamięci falownika.
+# Wklej w: Ustawienia → Automatyzacje i sceny → Skrypty → Nowy → ⋮ → Edytuj w YAML.
+# Encje zakładają nazwę urządzenia "deye" w integracji Solarman (zmień prefiks, jeśli inna).
+alias: Deye – ustaw programy Time of Use
+mode: queued
+max: 3
+fields:
+  charging:
+    name: Ładowanie w programie
+    description: "Grid = ładowanie z sieci, Disabled = bez ładowania z sieci"
+    required: true
+    selector:
+      select:
+        options: ["Disabled", "Grid"]
+  soc:
+    name: Docelowy / minimalny SoC
+    description: "Charge: do ilu % ładować. Battery: do ilu % rozładowywać. Hold: 100 (bez rozładowania)."
+    required: true
+    selector:
+      number: { min: 0, max: 100, unit_of_measurement: "%" }
+  prefix:
+    name: Prefiks encji falownika
+    default: deye
+    selector:
+      text: {}
+sequence:
+  - variables:
+      p: "{{ prefix | default('deye') }}"
+  - repeat:
+      for_each: [1, 2, 3, 4, 5, 6]
+      sequence:
+        - variables:
+            sel: "select.{{ p }}_program_{{ repeat.item }}_charging"
+            num: "number.{{ p }}_program_{{ repeat.item }}_soc"
+        - if: "{{ states(sel) != charging }}"
+          then:
+            - action: select.select_option
+              target:
+                entity_id: "{{ sel }}"
+              data:
+                option: "{{ charging }}"
+        - if: "{{ states(num) | float(-1) != soc | float }}"
+          then:
+            - action: number.set_value
+              target:
+                entity_id: "{{ num }}"
+              data:
+                value: "{{ soc | int }}"
