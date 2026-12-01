@@ -40,6 +40,31 @@ a `blueprints/automation/pstryk_ems` do `config/blueprints/automation/`. Zrestar
 | Średni pobór domu | jeśli podasz, przy małym zapasie energii magazyn zostanie zużyty w **najdroższych** godzinach drogiego okresu |
 | Sprawność cyklu, minimalny zysk | ładowanie z sieci tylko gdy `cena teraz ≤ średnia cena najbliższego drogiego okresu × sprawność − minimalny zysk` – nie ma sensu ładować za 0,90 zł, żeby oszczędzić 1,00 zł |
 | Godziny pośrednie | `smart` (zalecane), `hold` albo `auto`; szczegóły w sekcji niżej |
+| Czujnik produkcji PV | bieżąca moc paneli (W lub kW). Gdy panele produkują, magazyn **nie ładuje się z sieci**, tylko z PV |
+| Moc PV „produkują” (domyślnie 0,3 kW) | próg produkcji; panele przestają „produkować” dopiero poniżej połowy progu, żeby przy chmurach tryb nie skakał |
+| Prognoza PV dziś / jutro | sensory kWh, np. z Forecast.Solar albo Solcast; patrz sekcja *Panele PV* |
+| Część prognozy PV do magazynu (domyślnie 50%) | ile z prognozowanej produkcji realnie trafi do magazynu, bo resztę zużyje dom |
+
+### Panele PV
+
+1. **Gdy panele produkują, magazyn nie ładuje się z sieci.** W tanich godzinach integracja
+   ustawia wtedy `hold` (dom z PV i sieci, magazyn się nie rozładowuje i ładuje z nadwyżki PV).
+   Z sieci ładuje dopiero, gdy produkcja spadnie, np. w nocy albo wieczorem.
+2. **Prognoza PV zmniejsza ładowanie nocne.** Jeśli przed wieczornym szczytem panele mają
+   dostarczyć do magazynu np. 4 kWh, integracja w nocy dokupi z sieci tylko brakującą resztę.
+   W słoneczny dzień nie kupi nic.
+   - Prognozę bierze pod uwagę tylko dla drogich okresów od 12:00, bo poranny szczyt
+     (7–9) jest przed słońcem i na niego magazyn ładuje się w nocy z sieci.
+   - Prognoza „dziś” to *pozostała* produkcja do końca dnia, np. Forecast.Solar
+     `sensor.energy_production_today_remaining`, Solcast
+     `sensor.solcast_pv_forecast_forecast_remaining_today`. Prognoza „jutro” to
+     `sensor.energy_production_tomorrow` / `sensor.solcast_pv_forecast_forecast_tomorrow`.
+   - Wymaga podania pojemności magazynu, mocy ładowania i czujnika SoC.
+3. **Ujemna cena:** wtedy magazyn ładuje się z sieci także przy produkcji PV, bo za
+   pobór się zarabia.
+
+W atrybutach `sensor.pstryk_battery_mode` widać `pv_power_kw`, `pv_producing` i
+`pv_to_battery_kwh` (ile energii z PV integracja zakłada w planie).
 
 ### Godziny z ceną pośrednią
 
@@ -112,7 +137,7 @@ use_blueprint:
       - action: number.set_value
         target: { entity_id: number.inverter_discharge_min_soc }
         data: { value: 25 }    # to samo minimum co w integracji
-    hold_actions:            # POŚREDNIO: dom z sieci, magazyn czeka
+    hold_actions:            # dom z PV/sieci, magazyn się NIE rozładowuje, ale ładuje z PV
       - action: select.select_option
         target: { entity_id: select.inverter_work_mode }
         data: { option: "Self use" }

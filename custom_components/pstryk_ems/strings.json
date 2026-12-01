@@ -50,14 +50,22 @@
           "efficiency": "Battery round-trip efficiency",
           "min_spread": "Minimum profit for grid charging",
           "idle_mode": "Behaviour in mid-price hours",
-          "soc_hysteresis": "SoC hysteresis (discharge resumes at min SoC + this value)"
+          "soc_hysteresis": "SoC hysteresis (discharge resumes at min SoC + this value)",
+          "pv_power_entity": "Current PV production sensor (W or kW)",
+          "pv_min_power_kw": "PV power that counts as producing",
+          "pv_forecast_today_entity": "PV forecast – remaining today (kWh)",
+          "pv_forecast_tomorrow_entity": "PV forecast – tomorrow (kWh)",
+          "pv_battery_share": "Share of PV forecast that reaches the battery"
         },
         "data_description": {
           "soc_entity": "Recommended. Without a SoC reading the battery is never used to power the house.",
           "capacity_kwh": "With charge power and SoC lets the planner pick only as many cheapest hours as needed.",
           "avg_load_kw": "Keeps energy for the most expensive hours when the battery can't cover the whole period.",
           "min_spread": "Grid charging only if: price now ≤ expensive price × efficiency − this value.",
-          "idle_mode": "Smart: in mid-price hours the battery only gives away surplus beyond what expensive hours need, and only when the price beats the recharge cost. Needs capacity, average load and SoC sensor – otherwise behaves like hold."
+          "idle_mode": "Smart: in mid-price hours the battery only gives away surplus beyond what expensive hours need, and only when the price beats the recharge cost. Needs capacity, average load and SoC sensor – otherwise behaves like hold.",
+          "pv_power_entity": "While panels produce, the battery is not charged from the grid (except at negative prices).",
+          "pv_forecast_today_entity": "E.g. Forecast.Solar or Solcast. Avoids buying grid energy that the panels will provide before the evening peak.",
+          "pv_battery_share": "The rest covers the house load. Lower in winter, higher in summer."
         }
       }
     },

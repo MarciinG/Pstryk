@@ -175,3 +175,64 @@ def test_smart_uses_battery_when_cheap_recharge_follows():
     plan = make_plan(slots(DAY), at(10), 60, small)
     assert plan.mode == Mode.BATTERY
     assert [s.start.hour for s in plan.charge_slots] == [12]
+
+
+# ------------------------------------------------------------------ PV
+from datetime import timedelta, timezone as _tz  # noqa: E402
+
+from custom_components.pstryk_ems.planner import (  # noqa: E402
+    PvState,
+    expected_pv_to_battery,
+    update_pv_flag,
+)
+
+
+def test_no_grid_charging_while_pv_produces():
+    pv = PvState(power_kw=2.5, producing=True)
+    plan = make_plan(slots(DAY), at(12), 40, ABS, pv=pv)
+    assert plan.mode == Mode.HOLD
+    assert "panele produkują" in plan.reason
+    # Panele nie produkują -> normalne ładowanie z sieci
+    assert make_plan(slots(DAY), at(12), 40, ABS, pv=PvState(power_kw=0.0)).mode == Mode.CHARGE
+
+
+def test_negative_price_charges_even_with_pv():
+    prices = list(DAY)
+    prices[12] = -0.20
+    plan = make_plan(slots(prices), at(12), 40, ABS, pv=PvState(power_kw=4, producing=True))
+    assert plan.mode == Mode.CHARGE and "Ujemna" in plan.reason
+
+
+def test_pv_flag_hysteresis():
+    cfg = PlannerConfig(pv_min_power_kw=0.3)
+    f = False
+    for power, expected in [(0.1, False), (0.3, True), (0.2, True), (0.14, False), (None, False)]:
+        f = update_pv_flag(f, power, cfg)
+        assert f is expected, power
+
+
+def test_pv_forecast_reduces_night_grid_charging():
+    # Doba z wieczornym szczytem (17-20). Noc 0-4 tania.
+    prices = [0.30] * 5 + [0.70] * 12 + [1.50] * 4 + [0.70] * 3
+    cfg = PlannerConfig(**{**ABS.__dict__, "capacity_kwh": 10, "charge_power_kw": 2.5,
+                           "pv_battery_share": 50})
+    # Bez prognozy: brakuje 6 kWh (SoC 40%) -> 2.4 h -> ładujemy 3 tanie godziny
+    base = make_plan(slots(prices), at(0), 40, cfg)
+    assert len(base.charge_slots) == 3
+    # Prognoza 8 kWh na dziś, 50% do magazynu = 4 kWh -> z sieci tylko 2 kWh -> 1 godzina
+    pv = PvState(forecast_today_kwh=8)
+    plan = make_plan(slots(prices), at(0), 40, cfg, pv=pv)
+    assert len(plan.charge_slots) == 1 and plan.pv_to_battery_kwh == 4
+    # Słoneczny dzień: panele naładują całość -> zero ładowania z sieci
+    plan = make_plan(slots(prices), at(0), 40, cfg, pv=PvState(forecast_today_kwh=20))
+    assert plan.charge_slots == [] and plan.mode == Mode.HOLD
+    assert "naładują panele" in plan.reason
+
+
+def test_pv_forecast_ignored_for_morning_peak():
+    pv = PvState(forecast_today_kwh=30, forecast_tomorrow_kwh=30, tz=_tz(timedelta(hours=1)))
+    cfg = PlannerConfig(pv_battery_share=100)
+    assert expected_pv_to_battery(at(6), at(0), pv, cfg) == 0  # 07:00 lokalnie
+    assert expected_pv_to_battery(at(17), at(0), pv, cfg) == 30
+    assert expected_pv_to_battery(at(24 + 17), at(20), pv, cfg) == 30  # jutro
+    assert expected_pv_to_battery(at(48 + 17), at(0), pv, cfg) == 0  # pojutrze – brak prognozy

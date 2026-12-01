@@ -19,7 +19,7 @@ Strategia dla godzin pośrednich (idle_mode):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone, tzinfo
 from enum import StrEnum
 import math
 
@@ -80,6 +80,19 @@ class PlannerConfig:
     efficiency: float = 90  # sprawność cyklu ładowanie+rozładowanie w %
     min_spread: float = 0.10  # minimalny zysk PLN/kWh, żeby opłacało się ładować z sieci
     idle_mode: str = IDLE_SMART
+    pv_min_power_kw: float = 0.3  # powyżej tej mocy uznajemy, że panele produkują
+    pv_battery_share: float = 50  # jaka część prognozy PV trafi do magazynu (%)
+
+
+@dataclass(frozen=True)
+class PvState:
+    """Stan i prognoza instalacji fotowoltaicznej."""
+
+    power_kw: float | None = None
+    producing: bool = False
+    forecast_today_kwh: float | None = None  # pozostała produkcja do końca dnia
+    forecast_tomorrow_kwh: float | None = None
+    tz: tzinfo = timezone.utc  # strefa czasowa do ustalenia "dziś"/"jutro"
 
 
 @dataclass
@@ -92,6 +105,7 @@ class Plan:
     cheap_threshold: float | None = None
     expensive_threshold: float | None = None
     target_price: float | None = None
+    pv_to_battery_kwh: float = 0.0
     charge_slots: list[PriceSlot] = field(default_factory=list)
     discharge_slots: list[PriceSlot] = field(default_factory=list)
     schedule: list[tuple[PriceSlot, Mode]] = field(default_factory=list)
@@ -183,15 +197,45 @@ def update_discharge_lock(locked: bool, soc: float | None, cfg: PlannerConfig) -
     return locked
 
 
+def update_pv_flag(producing: bool, power_kw: float | None, cfg: PlannerConfig) -> bool:
+    """Histereza produkcji PV: start od progu, koniec poniżej połowy progu."""
+    if power_kw is None:
+        return False
+    if power_kw >= cfg.pv_min_power_kw:
+        return True
+    if power_kw < cfg.pv_min_power_kw / 2:
+        return False
+    return producing
+
+
+def expected_pv_to_battery(
+    block_start: datetime, now: datetime, pv: PvState, cfg: PlannerConfig
+) -> float:
+    """Energia z PV (kWh), która zdąży trafić do magazynu przed drogim blokiem.
+
+    Poranne szczyty (przed 12:00) pokrywa magazyn naładowany z sieci – słońce jest później.
+    """
+    local_block = block_start.astimezone(pv.tz)
+    if local_block.hour < 12:
+        return 0.0
+    days = (local_block.date() - now.astimezone(pv.tz).date()).days
+    forecast = {0: pv.forecast_today_kwh, 1: pv.forecast_tomorrow_kwh}.get(days)
+    if not forecast or forecast <= 0:
+        return 0.0
+    return forecast * cfg.pv_battery_share / 100
+
+
 def make_plan(
     slots: list[PriceSlot],
     now: datetime,
     soc: float | None,
     cfg: PlannerConfig,
     discharge_locked: bool = False,
+    pv: PvState | None = None,
 ) -> Plan:
     """Wyznacza tryb pracy magazynu dla bieżącej chwili oraz harmonogram na przyszłość."""
     smart = cfg.idle_mode == IDLE_SMART
+    pv = pv or PvState()
     idle = Mode.AUTO if cfg.idle_mode == IDLE_AUTO else Mode.HOLD
     known = sorted((s for s in slots if s.buy is not None), key=lambda s: s.start)
     cheap_th, exp_th = thresholds(known, cfg)
@@ -221,10 +265,10 @@ def make_plan(
     first_exp_idx = next((i for i, s in enumerate(horizon) if is_exp(s)), None)
     target: float | None = None
     window = horizon
+    next_block: list[PriceSlot] = []
     if first_exp_idx is not None:
         window = horizon[:first_exp_idx]
         # Cena, której unikamy dzięki magazynowi – średnia z najbliższego drogiego bloku
-        next_block: list[PriceSlot] = []
         for s in horizon[first_exp_idx:]:
             if not is_exp(s):
                 break
@@ -235,8 +279,15 @@ def make_plan(
     if target is not None:
         candidates = [s for s in candidates if s.buy <= target * eff - cfg.min_spread]
     hours_needed = None
+    pv_kwh = 0.0
+    pv_covers = False
     if sized and cfg.charge_power_kw > 0:
         missing = max(0.0, cfg.max_soc - soc) / 100 * cfg.capacity_kwh
+        if next_block:
+            # Część magazynu napełnią panele – nie kupujemy tej energii z sieci
+            pv_kwh = expected_pv_to_battery(next_block[0].start, now, pv, cfg)
+            pv_covers = missing > 0 and pv_kwh >= missing
+            missing = max(0.0, missing - pv_kwh)
         hours_needed = missing / cfg.charge_power_kw
     charge_slots = _pick_by_energy(candidates, hours_needed, cheapest_first=True)
 
@@ -303,6 +354,12 @@ def make_plan(
             reason = f"Drogo, ale magazyn poniżej {limit:.0f}%{soc_txt}"
         else:
             reason = "Drogo, ale energię z magazynu lepiej zużyć w droższych godzinach"
+    elif current.buy <= 0 and (soc is None or soc < cfg.max_soc):
+        # Ujemna cena: pobór z sieci jest opłacalny nawet przy produkcji PV
+        mode, reason = Mode.CHARGE, f"Ujemna cena: {current.buy:.2f} {_unit()}{soc_txt}"
+    elif current in charge_slots and pv.producing:
+        mode = Mode.HOLD
+        reason = f"Tanio, ale panele produkują – magazyn ładuje się z PV{soc_txt}"
     elif current in charge_slots:
         if soc is not None and soc >= cfg.max_soc:
             mode, reason = idle, f"Tanio, ale magazyn pełny{soc_txt}"
@@ -311,6 +368,11 @@ def make_plan(
     elif is_cheap(current):
         if target is not None and current.buy > target * eff - cfg.min_spread:
             reason = "Tanio, ale różnica cen zbyt mała, by opłacało się ładować"
+        elif pv_covers:
+            reason = (
+                f"Tanio, ale magazyn naładują panele (prognoza {pv_kwh:.1f} kWh "
+                f"do magazynu){soc_txt}"
+            )
         elif soc is not None and soc >= cfg.max_soc:
             reason = f"Tanio, ale magazyn pełny{soc_txt}"
         else:
@@ -341,6 +403,7 @@ def make_plan(
         cheap_threshold=cheap_th,
         expensive_threshold=exp_th,
         target_price=target,
+        pv_to_battery_kwh=pv_kwh,
         charge_slots=charge_slots,
         discharge_slots=[
             s for s in discharge_slots if s is not current or mode == Mode.BATTERY

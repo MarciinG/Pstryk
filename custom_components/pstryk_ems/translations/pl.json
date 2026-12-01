@@ -50,14 +50,22 @@
           "efficiency": "Sprawność cyklu magazynu",
           "min_spread": "Minimalny zysk z ładowania z sieci",
           "idle_mode": "Co robić w godzinach o cenie pośredniej",
-          "soc_hysteresis": "Histereza SoC (wznowienie rozładowania od min. SoC + ta wartość)"
+          "soc_hysteresis": "Histereza SoC (wznowienie rozładowania od min. SoC + ta wartość)",
+          "pv_power_entity": "Czujnik bieżącej produkcji PV (W lub kW)",
+          "pv_min_power_kw": "Moc PV, od której panele „produkują”",
+          "pv_forecast_today_entity": "Prognoza PV – pozostało dziś (kWh)",
+          "pv_forecast_tomorrow_entity": "Prognoza PV – jutro (kWh)",
+          "pv_battery_share": "Jaka część prognozy PV trafi do magazynu"
         },
         "data_description": {
           "soc_entity": "Zalecany. Bez odczytu SoC integracja nie pozwoli zasilać domu z magazynu.",
           "capacity_kwh": "Razem z mocą ładowania i SoC pozwala wybrać tylko tyle najtańszych godzin, ile potrzeba do naładowania.",
           "avg_load_kw": "Pozwala zachować energię na najdroższe godziny, gdy magazyn nie wystarczy na cały drogi okres.",
           "min_spread": "Ładowanie z sieci tylko gdy: cena teraz ≤ cena drogich godzin × sprawność − ta wartość.",
-          "idle_mode": "Inteligentnie: magazyn w godzinach pośrednich oddaje tylko nadwyżkę ponad zapas na drogie godziny i tylko gdy cena przewyższa koszt ponownego naładowania. Wymaga pojemności, średniego poboru i czujnika SoC – bez nich działa jak „czekaj”."
+          "idle_mode": "Inteligentnie: magazyn w godzinach pośrednich oddaje tylko nadwyżkę ponad zapas na drogie godziny i tylko gdy cena przewyższa koszt ponownego naładowania. Wymaga pojemności, średniego poboru i czujnika SoC – bez nich działa jak „czekaj”.",
+          "pv_power_entity": "Gdy panele produkują, magazyn nie jest ładowany z sieci (wyjątek: ujemna cena).",
+          "pv_forecast_today_entity": "Np. z integracji Forecast.Solar lub Solcast. Pozwala nie kupować w nocy energii, którą dadzą panele przed wieczornym szczytem.",
+          "pv_battery_share": "Reszta produkcji pokrywa bieżące zużycie domu. Zimą ustaw mniej, latem więcej."
         }
       }
     },

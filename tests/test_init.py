@@ -20,6 +20,7 @@ from custom_components.pstryk_ems.const import (
     CONF_THRESHOLD_MODE,
     DEFAULT_OPTIONS,
     DOMAIN,
+    ENTITY_OPTIONS,
     THRESHOLD_ABSOLUTE,
 )
 
@@ -132,7 +133,8 @@ async def test_options_flow(hass, warsaw, aioclient_mock, freezer):
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     data = {**DEFAULT_OPTIONS, "min_soc": 50, "max_soc": 40}
-    data.pop(CONF_SOC_ENTITY)
+    for key in ENTITY_OPTIONS:
+        data.pop(key)
     result = await hass.config_entries.options.async_configure(result["flow_id"], data)
     assert result["errors"] == {"base": "soc_range"}
     data["max_soc"] = 90
@@ -151,3 +153,20 @@ async def test_rate_limit_keeps_cached_prices(hass, warsaw, aioclient_mock, free
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("sensor.pstryk_buy_price").state not in ("unavailable", "unknown")
+
+
+async def test_pv_power_blocks_grid_charging(hass, warsaw, aioclient_mock, freezer):
+    hass.states.async_set("sensor.battery_soc", "40")
+    hass.states.async_set("sensor.pv_power", "0", {"unit_of_measurement": "W"})
+    _mock_api(aioclient_mock, freezer, 2)
+    await _setup(hass, {CONF_SOC_ENTITY: "sensor.battery_soc",
+                        "pv_power_entity": "sensor.pv_power"})
+    assert hass.states.get("sensor.pstryk_battery_mode").state == "charge"
+    hass.states.async_set("sensor.pv_power", "1500", {"unit_of_measurement": "W"})
+    await hass.async_block_till_done()
+    mode = hass.states.get("sensor.pstryk_battery_mode")
+    assert mode.state == "hold"
+    assert mode.attributes["pv_power_kw"] == 1.5
+    hass.states.async_set("sensor.pv_power", "50", {"unit_of_measurement": "W"})
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.pstryk_battery_mode").state == "charge"

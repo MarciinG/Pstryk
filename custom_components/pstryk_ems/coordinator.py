@@ -35,6 +35,11 @@ from .const import (
     CONF_MIN_SPREAD,
     CONF_SOC_ENTITY,
     CONF_SOC_HYSTERESIS,
+    CONF_PV_BATTERY_SHARE,
+    CONF_PV_FORECAST_TODAY_ENTITY,
+    CONF_PV_FORECAST_TOMORROW_ENTITY,
+    CONF_PV_MIN_POWER_KW,
+    CONF_PV_POWER_ENTITY,
     CONF_THRESHOLD_MODE,
     DEFAULT_OPTIONS,
     DOMAIN,
@@ -43,7 +48,15 @@ from .const import (
     TOMORROW_PRICES_HOUR,
     UPDATE_INTERVAL_MINUTES,
 )
-from .planner import Plan, PlannerConfig, PriceSlot, make_plan, update_discharge_lock
+from .planner import (
+    Plan,
+    PlannerConfig,
+    PriceSlot,
+    PvState,
+    make_plan,
+    update_discharge_lock,
+    update_pv_flag,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +70,7 @@ class PstrykData:
     soc: float | None
     last_fetch: datetime | None
     plan_config: PlannerConfig
+    pv: PvState
 
     def slots_for_day(self, day_offset: int) -> list[PriceSlot]:
         """Przedziały z danego dnia (0 = dziś, 1 = jutro) wg czasu lokalnego."""
@@ -88,6 +102,8 @@ def planner_config(options: dict) -> PlannerConfig:
         efficiency=float(opts[CONF_EFFICIENCY]),
         min_spread=float(opts[CONF_MIN_SPREAD]),
         idle_mode=opts[CONF_IDLE_MODE],
+        pv_min_power_kw=float(opts[CONF_PV_MIN_POWER_KW]),
+        pv_battery_share=float(opts[CONF_PV_BATTERY_SHARE]),
     )
 
 
@@ -106,9 +122,12 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         )
         self.api = PstrykApi(async_get_clientsession(hass), entry.data[CONF_API_KEY])
         self.cfg = planner_config(dict(entry.options))
-        self.soc_entity: str | None = {**DEFAULT_OPTIONS, **entry.options}.get(
-            CONF_SOC_ENTITY
-        )
+        opts = {**DEFAULT_OPTIONS, **entry.options}
+        self.soc_entity: str | None = opts.get(CONF_SOC_ENTITY)
+        self.pv_power_entity: str | None = opts.get(CONF_PV_POWER_ENTITY)
+        self.pv_today_entity: str | None = opts.get(CONF_PV_FORECAST_TODAY_ENTITY)
+        self.pv_tomorrow_entity: str | None = opts.get(CONF_PV_FORECAST_TOMORROW_ENTITY)
+        self._pv_producing = False
         self._slots: list[PriceSlot] = []
         self._last_fetch: datetime | None = None
         self._last_attempt: datetime | None = None
@@ -116,17 +135,43 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         self._discharge_locked = False
 
     # ------------------------------------------------------------------ helpers
-    def read_soc(self) -> float | None:
-        """Aktualny stan naładowania magazynu (%) lub None."""
-        if not self.soc_entity:
+    def _read_number(self, entity_id: str | None, base_unit: str | None = None) -> float | None:
+        """Liczbowy stan encji; W/Wh przeliczane na kW/kWh."""
+        if not entity_id:
             return None
-        state = self.hass.states.get(self.soc_entity)
+        state = self.hass.states.get(entity_id)
         if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
             return None
         try:
-            return float(state.state)
+            value = float(state.state)
         except ValueError:
             return None
+        unit = state.attributes.get("unit_of_measurement")
+        if base_unit == "kW" and unit == "W":
+            value /= 1000
+        elif base_unit == "kW" and unit == "MW":
+            value *= 1000
+        elif base_unit == "kWh" and unit == "Wh":
+            value /= 1000
+        elif base_unit == "kWh" and unit == "MWh":
+            value *= 1000
+        return value
+
+    def read_soc(self) -> float | None:
+        """Aktualny stan naładowania magazynu (%) lub None."""
+        return self._read_number(self.soc_entity)
+
+    def read_pv(self) -> PvState:
+        """Bieżąca produkcja i prognoza PV."""
+        power = self._read_number(self.pv_power_entity, "kW")
+        self._pv_producing = update_pv_flag(self._pv_producing, power, self.cfg)
+        return PvState(
+            power_kw=power,
+            producing=self._pv_producing,
+            forecast_today_kwh=self._read_number(self.pv_today_entity, "kWh"),
+            forecast_tomorrow_kwh=self._read_number(self.pv_tomorrow_entity, "kWh"),
+            tz=dt_util.get_default_time_zone(),
+        )
 
     def _needs_fetch(self, now: datetime) -> bool:
         if self._blocked_until and now < self._blocked_until:
@@ -155,13 +200,15 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         now = dt_util.utcnow()
         soc = self.read_soc()
         self._discharge_locked = update_discharge_lock(self._discharge_locked, soc, self.cfg)
-        plan = make_plan(self._slots, now, soc, self.cfg, self._discharge_locked)
+        pv = self.read_pv()
+        plan = make_plan(self._slots, now, soc, self.cfg, self._discharge_locked, pv)
         return PstrykData(
             slots=self._slots,
             plan=plan,
             soc=soc,
             last_fetch=self._last_fetch,
             plan_config=self.cfg,
+            pv=pv,
         )
 
     # --------------------------------------------------------------- lifecycle
@@ -214,10 +261,15 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
                 self.hass, self.async_recompute, minute=[0, 15, 30, 45], second=2
             )
         )
-        if self.soc_entity:
+        watched = [
+            e
+            for e in (self.soc_entity, self.pv_today_entity, self.pv_tomorrow_entity)
+            if e
+        ]
+        if watched:
 
             @callback
-            def _soc_changed(event: Event[EventStateChangedData]) -> None:
+            def _state_changed(event: Event[EventStateChangedData]) -> None:
                 new = event.data["new_state"]
                 old = event.data["old_state"]
                 if new is None or (old is not None and old.state == new.state):
@@ -225,7 +277,21 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
                 self.async_recompute()
 
             entry.async_on_unload(
+                async_track_state_change_event(self.hass, watched, _state_changed)
+            )
+
+        if self.pv_power_entity:
+
+            @callback
+            def _pv_changed(event: Event[EventStateChangedData]) -> None:
+                # Moc PV zmienia się co kilka sekund – przeliczamy tylko, gdy panele
+                # zaczynają lub przestają produkować.
+                power = self._read_number(self.pv_power_entity, "kW")
+                if update_pv_flag(self._pv_producing, power, self.cfg) != self._pv_producing:
+                    self.async_recompute()
+
+            entry.async_on_unload(
                 async_track_state_change_event(
-                    self.hass, [self.soc_entity], _soc_changed
+                    self.hass, [self.pv_power_entity], _pv_changed
                 )
             )

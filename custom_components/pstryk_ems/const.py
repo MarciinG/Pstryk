@@ -28,6 +28,11 @@ CONF_AVG_LOAD_KW = "avg_load_kw"
 CONF_EFFICIENCY = "efficiency"
 CONF_MIN_SPREAD = "min_spread"
 CONF_IDLE_MODE = "idle_mode"
+CONF_PV_POWER_ENTITY = "pv_power_entity"
+CONF_PV_FORECAST_TODAY_ENTITY = "pv_forecast_today_entity"
+CONF_PV_FORECAST_TOMORROW_ENTITY = "pv_forecast_tomorrow_entity"
+CONF_PV_MIN_POWER_KW = "pv_min_power_kw"
+CONF_PV_BATTERY_SHARE = "pv_battery_share"
 
 # Sposoby wyznaczania progów taniej/drogiej energii
 THRESHOLD_FLAGS = "flags"  # flagi is_cheap / is_expensive od Pstryka
@@ -55,7 +60,19 @@ DEFAULT_OPTIONS: dict = {
     CONF_EFFICIENCY: 90,
     CONF_MIN_SPREAD: 0.10,
     CONF_IDLE_MODE: IDLE_SMART,
+    CONF_PV_POWER_ENTITY: None,
+    CONF_PV_FORECAST_TODAY_ENTITY: None,
+    CONF_PV_FORECAST_TOMORROW_ENTITY: None,
+    CONF_PV_MIN_POWER_KW: 0.3,
+    CONF_PV_BATTERY_SHARE: 50,
 }
+
+ENTITY_OPTIONS = (
+    "soc_entity",
+    "pv_power_entity",
+    "pv_forecast_today_entity",
+    "pv_forecast_tomorrow_entity",
+)
 
 # Jak często koordynator "budzi się" (przeliczenie planu, ewentualne pobranie cen)
 UPDATE_INTERVAL_MINUTES = 15

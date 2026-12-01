@@ -36,6 +36,12 @@ from .const import (
     CONF_MIN_SPREAD,
     CONF_SOC_ENTITY,
     CONF_SOC_HYSTERESIS,
+    CONF_PV_BATTERY_SHARE,
+    CONF_PV_FORECAST_TODAY_ENTITY,
+    CONF_PV_FORECAST_TOMORROW_ENTITY,
+    CONF_PV_MIN_POWER_KW,
+    CONF_PV_POWER_ENTITY,
+    ENTITY_OPTIONS,
     CONF_THRESHOLD_MODE,
     DEFAULT_OPTIONS,
     DOMAIN,
@@ -83,11 +89,13 @@ def _number(min_v: float, max_v: float, step: float, unit: str | None = None):
     )
 
 
+def _opt_entity(key: str, o: Mapping[str, Any]) -> vol.Optional:
+    return vol.Optional(key, description={"suggested_value": o.get(key)})
+
+
 def _options_schema(opts: Mapping[str, Any]) -> vol.Schema:
     o = {**DEFAULT_OPTIONS, **opts}
-    soc_key = (
-        vol.Optional(CONF_SOC_ENTITY, description={"suggested_value": o[CONF_SOC_ENTITY]})
-    )
+    soc_key = _opt_entity(CONF_SOC_ENTITY, o)
     return vol.Schema(
         {
             vol.Required(CONF_THRESHOLD_MODE, default=o[CONF_THRESHOLD_MODE]): sel.SelectSelector(
@@ -110,6 +118,17 @@ def _options_schema(opts: Mapping[str, Any]) -> vol.Schema:
             vol.Required(CONF_AVG_LOAD_KW, default=o[CONF_AVG_LOAD_KW]): _number(0, 100, 0.1, "kW"),
             vol.Required(CONF_EFFICIENCY, default=o[CONF_EFFICIENCY]): _number(50, 100, 1, "%"),
             vol.Required(CONF_MIN_SPREAD, default=o[CONF_MIN_SPREAD]): _number(0, 5, 0.01, "PLN/kWh"),
+            _opt_entity(CONF_PV_POWER_ENTITY, o): sel.EntitySelector(
+                sel.EntitySelectorConfig(domain="sensor", device_class="power")
+            ),
+            vol.Required(CONF_PV_MIN_POWER_KW, default=o[CONF_PV_MIN_POWER_KW]): _number(0, 50, 0.05, "kW"),
+            _opt_entity(CONF_PV_FORECAST_TODAY_ENTITY, o): sel.EntitySelector(
+                sel.EntitySelectorConfig(domain="sensor")
+            ),
+            _opt_entity(CONF_PV_FORECAST_TOMORROW_ENTITY, o): sel.EntitySelector(
+                sel.EntitySelectorConfig(domain="sensor")
+            ),
+            vol.Required(CONF_PV_BATTERY_SHARE, default=o[CONF_PV_BATTERY_SHARE]): _number(0, 100, 5, "%"),
             vol.Required(CONF_IDLE_MODE, default=o[CONF_IDLE_MODE]): sel.SelectSelector(
                 sel.SelectSelectorConfig(
                     options=[IDLE_SMART, IDLE_HOLD, IDLE_AUTO],
@@ -183,7 +202,8 @@ class PstrykOptionsFlow(OptionsFlow):
             ):
                 errors["base"] = "price_range"
             else:
-                user_input.setdefault(CONF_SOC_ENTITY, None)
+                for key in ENTITY_OPTIONS:
+                    user_input.setdefault(key, None)
                 return self.async_create_entry(data=user_input)
         return self.async_show_form(
             step_id="init",
