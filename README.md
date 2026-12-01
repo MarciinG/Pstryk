@@ -15,11 +15,18 @@ dla Twojego falownika.
 
 ## Instalacja
 
-**HACS:** HACS → menu ⋮ → *Niestandardowe repozytoria* → wklej adres repozytorium z tym
-kodem, kategoria *Integracja* → zainstaluj *Pstryk Energy Manager* → restart HA.
+Repozytorium: https://github.com/MarciinG/pstryk (prywatne).
 
-**Ręcznie:** skopiuj katalog `custom_components/pstryk_ems` do `config/custom_components/`,
-a `blueprints/automation/pstryk_ems` do `config/blueprints/automation/`. Zrestartuj HA.
+**Pierwsza instalacja / aktualizacja:**
+1. Na GitHubie: *Code → Download ZIP* (albo `git clone` / `git pull`).
+2. Skopiuj katalog `custom_components/pstryk_ems` do `config/custom_components/`
+   (przy aktualizacji zastąp stary katalog).
+3. Przy pierwszej instalacji skopiuj też `blueprints/automation/pstryk_ems` do
+   `config/blueprints/automation/`.
+4. Zrestartuj Home Assistanta.
+
+Po zmianie repozytorium na publiczne można dodać je w HACS jako *niestandardowe
+repozytorium* (kategoria *Integracja*) i aktualizować jednym kliknięciem.
 
 ## Konfiguracja
 

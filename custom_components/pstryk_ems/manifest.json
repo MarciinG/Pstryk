@@ -1,13 +1,13 @@
 {
   "domain": "pstryk_ems",
   "name": "Pstryk Energy Manager",
-  "codeowners": [],
+  "codeowners": ["@MarciinG"],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/",
+  "documentation": "https://github.com/MarciinG/pstryk",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/",
+  "issue_tracker": "https://github.com/MarciinG/pstryk/issues",
   "requirements": [],
   "version": "1.0.0"
 }
