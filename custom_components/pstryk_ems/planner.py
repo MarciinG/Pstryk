@@ -82,6 +82,7 @@ class PlannerConfig:
     idle_mode: str = IDLE_SMART
     pv_min_power_kw: float = 0.3  # powyżej tej mocy uznajemy, że panele produkują
     pv_battery_share: float = 50  # jaka część prognozy PV trafi do magazynu (%)
+    export_allowed: bool = True  # False = nadwyżki PV nie można oddać do sieci
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,7 @@ class Plan:
     expensive_threshold: float | None = None
     target_price: float | None = None
     pv_to_battery_kwh: float = 0.0
+    pv_overflow_kwh: float = 0.0
     charge_slots: list[PriceSlot] = field(default_factory=list)
     discharge_slots: list[PriceSlot] = field(default_factory=list)
     schedule: list[tuple[PriceSlot, Mode]] = field(default_factory=list)
@@ -334,9 +336,35 @@ def make_plan(
                     d_candidates.append(s)
     discharge_slots = _pick_by_energy(d_candidates, hours_avail, cheapest_first=False)
 
+    # ---------- Bez oddawania do sieci: miejsce w magazynie na nadwyżkę PV ----------
+    pv_overflow = 0.0
+    if not cfg.export_allowed and sized and pv.forecast_today_kwh:
+        room = max(0.0, cfg.max_soc - soc) / 100 * cfg.capacity_kwh
+        pv_overflow = max(
+            0.0, pv.forecast_today_kwh * cfg.pv_battery_share / 100 - room
+        )
+        # Nie opróżniamy magazynu przed porannym szczytem – słońce przyjdzie później
+        if first_exp_idx is not None:
+            nxt = horizon[first_exp_idx].start.astimezone(pv.tz)
+            if nxt.date() == now.astimezone(pv.tz).date() and nxt.hour < 12:
+                pv_overflow = 0.0
+    make_room = (
+        pv_overflow >= 0.5
+        and can_discharge
+        and not is_exp(current)
+        and current not in charge_slots
+        and current.buy > 0
+    )
+
     # ---------- Decyzja dla bieżącej chwili ----------
     soc_txt = f" (SoC {soc:.0f}%)" if soc is not None else ""
-    if current in discharge_slots and can_discharge:
+    if make_room:
+        mode = Mode.BATTERY
+        reason = (
+            f"Robię miejsce w magazynie na {pv_overflow:.1f} kWh z paneli, "
+            f"których nie można oddać do sieci{soc_txt}"
+        )
+    elif current in discharge_slots and can_discharge:
         mode = Mode.BATTERY
         if is_exp(current):
             reason = f"Drogo: {current.buy:.2f} {_unit()}{soc_txt}"
@@ -404,6 +432,7 @@ def make_plan(
         expensive_threshold=exp_th,
         target_price=target,
         pv_to_battery_kwh=pv_kwh,
+        pv_overflow_kwh=pv_overflow,
         charge_slots=charge_slots,
         discharge_slots=[
             s for s in discharge_slots if s is not current or mode == Mode.BATTERY

@@ -55,7 +55,8 @@
           "pv_min_power_kw": "Moc PV, od której panele „produkują”",
           "pv_forecast_today_entity": "Prognoza PV – pozostało dziś (kWh)",
           "pv_forecast_tomorrow_entity": "Prognoza PV – jutro (kWh)",
-          "pv_battery_share": "Jaka część prognozy PV trafi do magazynu"
+          "pv_battery_share": "Jaka część prognozy PV trafi do magazynu",
+          "export_allowed": "Mogę oddawać nadwyżkę PV do sieci"
         },
         "data_description": {
           "soc_entity": "Zalecany. Bez odczytu SoC integracja nie pozwoli zasilać domu z magazynu.",
@@ -65,7 +66,8 @@
           "idle_mode": "Inteligentnie: magazyn w godzinach pośrednich oddaje tylko nadwyżkę ponad zapas na drogie godziny i tylko gdy cena przewyższa koszt ponownego naładowania. Wymaga pojemności, średniego poboru i czujnika SoC – bez nich działa jak „czekaj”.",
           "pv_power_entity": "Gdy panele produkują, magazyn nie jest ładowany z sieci (wyjątek: ujemna cena).",
           "pv_forecast_today_entity": "Np. z integracji Forecast.Solar lub Solcast. Pozwala nie kupować w nocy energii, którą dadzą panele przed wieczornym szczytem.",
-          "pv_battery_share": "Reszta produkcji pokrywa bieżące zużycie domu. Zimą ustaw mniej, latem więcej."
+          "pv_battery_share": "Reszta produkcji pokrywa bieżące zużycie domu. Zimą ustaw mniej, latem więcej.",
+          "export_allowed": "Wyłącz, jeśli nie masz umowy prosumenckiej / falownik ma blokadę eksportu. Wtedy przed słonecznym dniem magazyn jest opróżniany w godzinach pośrednich, żeby zmieścić produkcję z paneli."
         }
       }
     },

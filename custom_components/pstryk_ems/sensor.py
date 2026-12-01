@@ -99,6 +99,7 @@ def _mode_attrs(d: PstrykData) -> dict[str, Any]:
         "pv_power_kw": None if d.pv.power_kw is None else round(d.pv.power_kw, 1),
         "pv_producing": d.pv.producing,
         "pv_to_battery_kwh": round(p.pv_to_battery_kwh, 1),
+        "pv_overflow_kwh": round(p.pv_overflow_kwh, 1),
         "current_price": _round(p.current.buy) if p.current else None,
         "cheap_threshold": _round(p.cheap_threshold),
         "expensive_threshold": _round(p.expensive_threshold),

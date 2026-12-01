@@ -236,3 +236,32 @@ def test_pv_forecast_ignored_for_morning_peak():
     assert expected_pv_to_battery(at(17), at(0), pv, cfg) == 30
     assert expected_pv_to_battery(at(24 + 17), at(20), pv, cfg) == 30  # jutro
     assert expected_pv_to_battery(at(48 + 17), at(0), pv, cfg) == 0  # pojutrze – brak prognozy
+
+
+def test_no_export_makes_room_for_pv():
+    # Wieczorny szczyt, 10:00 cena pośrednia, magazyn pełny, słoneczna prognoza
+    prices = [0.30] * 6 + [0.70] * 11 + [1.50] * 4 + [0.70] * 3
+    tz = _tz(timedelta(hours=1))
+    cfg = PlannerConfig(**{**ABS.__dict__, "capacity_kwh": 10, "charge_power_kw": 5,
+                           "avg_load_kw": 1, "export_allowed": False})
+    pv = PvState(forecast_today_kwh=16, tz=tz)  # 50% -> 8 kWh do magazynu
+    plan = make_plan(slots(prices), at(9), 90, cfg, pv=pv)  # 10:00 lokalnie
+    assert plan.mode == Mode.BATTERY and "miejsce" in plan.reason
+    assert plan.pv_overflow_kwh == 7
+    # Gdy wolno oddawać do sieci – nic nie robimy
+    exp_cfg = PlannerConfig(**{**cfg.__dict__, "export_allowed": True})
+    assert make_plan(slots(prices), at(9), 90, exp_cfg, pv=pv).mode == Mode.HOLD
+    # Wystarczająco miejsca -> czekamy
+    small_pv = PvState(forecast_today_kwh=12, tz=tz)  # 6 kWh, miejsca 6.5 kWh
+    assert make_plan(slots(prices), at(9), 35, cfg, pv=small_pv).mode == Mode.HOLD
+
+
+def test_no_export_keeps_energy_for_morning_peak():
+    prices = [0.30] * 6 + [1.50] * 3 + [0.70] * 15  # szczyt 07-10 lokalnie
+    tz = _tz(timedelta(hours=1))
+    cfg = PlannerConfig(**{**ABS.__dict__, "capacity_kwh": 10, "charge_power_kw": 5,
+                           "avg_load_kw": 1, "export_allowed": False})
+    pv = PvState(forecast_today_kwh=30, tz=tz)
+    plan = make_plan(slots(prices), at(4, 30), 90, cfg, pv=pv)  # 05:30 lokalnie, przed szczytem
+    assert plan.mode != Mode.BATTERY
+    assert plan.pv_overflow_kwh == 0

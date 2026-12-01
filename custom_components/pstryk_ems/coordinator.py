@@ -36,6 +36,7 @@ from .const import (
     CONF_SOC_ENTITY,
     CONF_SOC_HYSTERESIS,
     CONF_PV_BATTERY_SHARE,
+    CONF_EXPORT_ALLOWED,
     CONF_PV_FORECAST_TODAY_ENTITY,
     CONF_PV_FORECAST_TOMORROW_ENTITY,
     CONF_PV_MIN_POWER_KW,
@@ -104,6 +105,7 @@ def planner_config(options: dict) -> PlannerConfig:
         idle_mode=opts[CONF_IDLE_MODE],
         pv_min_power_kw=float(opts[CONF_PV_MIN_POWER_KW]),
         pv_battery_share=float(opts[CONF_PV_BATTERY_SHARE]),
+        export_allowed=bool(opts[CONF_EXPORT_ALLOWED]),
     )
 
 

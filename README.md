@@ -44,6 +44,7 @@ a `blueprints/automation/pstryk_ems` do `config/blueprints/automation/`. Zrestar
 | Moc PV „produkują” (domyślnie 0,3 kW) | próg produkcji; panele przestają „produkować” dopiero poniżej połowy progu, żeby przy chmurach tryb nie skakał |
 | Prognoza PV dziś / jutro | sensory kWh, np. z Forecast.Solar albo Solcast; patrz sekcja *Panele PV* |
 | Część prognozy PV do magazynu (domyślnie 50%) | ile z prognozowanej produkcji realnie trafi do magazynu, bo resztę zużyje dom |
+| Mogę oddawać nadwyżkę PV do sieci | **wyłącz**, jeśli instalacja nie oddaje energii do sieci (blokada eksportu); patrz niżej |
 
 ### Panele PV
 
@@ -62,6 +63,25 @@ a `blueprints/automation/pstryk_ems` do `config/blueprints/automation/`. Zrestar
    - Wymaga podania pojemności magazynu, mocy ładowania i czujnika SoC.
 3. **Ujemna cena:** wtedy magazyn ładuje się z sieci także przy produkcji PV, bo za
    pobór się zarabia.
+
+4. **Bez oddawania do sieci** (opcja wyłączona): nadwyżka z paneli, która nie zmieści się
+   w magazynie, przepada. Dlatego gdy prognoza na dziś przekracza wolne miejsce w magazynie,
+   integracja w godzinach pośrednich zasila dom z magazynu (powód: „Robię miejsce w
+   magazynie…”), aż zrobi się miejsce na produkcję. Działa tylko poza tanimi godzinami
+   ładowania i nigdy przed porannym szczytem. Prognozowany nadmiar widać w atrybucie
+   `pv_overflow_kwh`.
+
+### Którą prognozę PV wybrać
+
+| Integracja | Instalacja | Dokładność | Uwagi |
+|---|---|---|---|
+| **Solcast** (`BJReplay/ha-solcast-solar`, HACS) | konto hobbystyczne na solcast.com, dodanie dachu | zwykle najlepsza | darmowe konto: 10 zapytań dziennie, do 2 dachów |
+| **Forecast.Solar** (wbudowana w HA) | podajesz moc, nachylenie, azymut | słabsza | najprostszy start, bez konta |
+| **Open-Meteo Solar Forecast** (HACS) | jak Forecast.Solar | często porównywalna z Solcast | darmowa, bez limitów konta |
+
+Zalecenie: zacznij od Solcast. Jeśli nie chcesz zakładać konta, weź Forecast.Solar.
+W obu przypadkach skoryguj po kilku tygodniach opcję „część prognozy PV do magazynu”,
+porównując prognozę z rzeczywistą produkcją.
 
 W atrybutach `sensor.pstryk_battery_mode` widać `pv_power_kw`, `pv_producing` i
 `pv_to_battery_kwh` (ile energii z PV integracja zakłada w planie).
@@ -109,7 +129,24 @@ i tak doładuje go z sieci za 0,45 zł.
 | `binary_sensor.pstryk_charge_from_grid`, `binary_sensor.pstryk_use_battery` | wygodne „przełączniki” do własnych automatyzacji |
 | `binary_sensor.pstryk_tomorrow_available` | czy są już ceny na jutro |
 
-## Automatyzacja (blueprint)
+## Wybór falownika pod tę integrację
+
+Integracja działa z każdym falownikiem, którym da się sterować z Home Assistanta
+**lokalnie** (Modbus / lokalne API, bez chmury producenta). Falownik musi pozwalać na:
+
+1. **Ładowanie magazynu z sieci na żądanie** (force charge / grid charge) z ustawianą mocą.
+2. **Blokadę rozładowania bez blokady ładowania z PV** (np. min SoC rozładowania = 100%).
+3. **Minimalny SoC rozładowania** ustawiany z HA (25%).
+4. **Blokadę eksportu** (zero export / limit eksportu 0 W), jeśli nie oddajesz energii do sieci.
+
+Najczęściej używane hybrydy z dobrym wsparciem w HA (sprawdź aktualny stan integracji
+przed zakupem):
+- **Deye / Sunsynk:** integracja Solarman (lokalnie); programy czasowe, ładowanie z sieci, zero export.
+- **GoodWe:** integracja wbudowana w HA; tryby eco charge/discharge, limit eksportu.
+- **Huawei SUN2000 + LUNA:** integracja Huawei Solar (Modbus); usługi wymuszonego ładowania/rozładowania.
+- **FoxESS, Solax, Sofar:** integracje Modbus z HACS.
+
+
 
 Ustawienia → Automatyzacje → Blueprinty → **Pstryk – sterowanie magazynem energii**.
 Wskaż `sensor.pstryk_battery_mode`, opcjonalnie `input_boolean` do wyłączania automatyki

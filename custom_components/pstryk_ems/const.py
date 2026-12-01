@@ -33,6 +33,7 @@ CONF_PV_FORECAST_TODAY_ENTITY = "pv_forecast_today_entity"
 CONF_PV_FORECAST_TOMORROW_ENTITY = "pv_forecast_tomorrow_entity"
 CONF_PV_MIN_POWER_KW = "pv_min_power_kw"
 CONF_PV_BATTERY_SHARE = "pv_battery_share"
+CONF_EXPORT_ALLOWED = "export_allowed"
 
 # Sposoby wyznaczania progów taniej/drogiej energii
 THRESHOLD_FLAGS = "flags"  # flagi is_cheap / is_expensive od Pstryka
@@ -65,6 +66,7 @@ DEFAULT_OPTIONS: dict = {
     CONF_PV_FORECAST_TOMORROW_ENTITY: None,
     CONF_PV_MIN_POWER_KW: 0.3,
     CONF_PV_BATTERY_SHARE: 50,
+    CONF_EXPORT_ALLOWED: True,
 }
 
 ENTITY_OPTIONS = (

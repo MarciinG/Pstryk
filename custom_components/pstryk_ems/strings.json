@@ -55,7 +55,8 @@
           "pv_min_power_kw": "PV power that counts as producing",
           "pv_forecast_today_entity": "PV forecast – remaining today (kWh)",
           "pv_forecast_tomorrow_entity": "PV forecast – tomorrow (kWh)",
-          "pv_battery_share": "Share of PV forecast that reaches the battery"
+          "pv_battery_share": "Share of PV forecast that reaches the battery",
+          "export_allowed": "PV surplus can be exported to the grid"
         },
         "data_description": {
           "soc_entity": "Recommended. Without a SoC reading the battery is never used to power the house.",
@@ -65,7 +66,8 @@
           "idle_mode": "Smart: in mid-price hours the battery only gives away surplus beyond what expensive hours need, and only when the price beats the recharge cost. Needs capacity, average load and SoC sensor – otherwise behaves like hold.",
           "pv_power_entity": "While panels produce, the battery is not charged from the grid (except at negative prices).",
           "pv_forecast_today_entity": "E.g. Forecast.Solar or Solcast. Avoids buying grid energy that the panels will provide before the evening peak.",
-          "pv_battery_share": "The rest covers the house load. Lower in winter, higher in summer."
+          "pv_battery_share": "The rest covers the house load. Lower in winter, higher in summer.",
+          "export_allowed": "Turn off for zero-export installations. The battery is then emptied in mid-price hours before a sunny day to make room for PV."
         }
       }
     },

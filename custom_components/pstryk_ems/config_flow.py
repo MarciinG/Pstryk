@@ -37,6 +37,7 @@ from .const import (
     CONF_SOC_ENTITY,
     CONF_SOC_HYSTERESIS,
     CONF_PV_BATTERY_SHARE,
+    CONF_EXPORT_ALLOWED,
     CONF_PV_FORECAST_TODAY_ENTITY,
     CONF_PV_FORECAST_TOMORROW_ENTITY,
     CONF_PV_MIN_POWER_KW,
@@ -129,6 +130,7 @@ def _options_schema(opts: Mapping[str, Any]) -> vol.Schema:
                 sel.EntitySelectorConfig(domain="sensor")
             ),
             vol.Required(CONF_PV_BATTERY_SHARE, default=o[CONF_PV_BATTERY_SHARE]): _number(0, 100, 5, "%"),
+            vol.Required(CONF_EXPORT_ALLOWED, default=o[CONF_EXPORT_ALLOWED]): sel.BooleanSelector(),
             vol.Required(CONF_IDLE_MODE, default=o[CONF_IDLE_MODE]): sel.SelectSelector(
                 sel.SelectSelectorConfig(
                     options=[IDLE_SMART, IDLE_HOLD, IDLE_AUTO],
