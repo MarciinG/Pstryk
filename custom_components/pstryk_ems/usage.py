@@ -104,6 +104,11 @@ class UsageSummary:
     month_cost_forecast: float | None
 
     @property
+    def month_balance(self) -> float:
+        """Bilans finansowy miesiąca: koszt zakupu − wartość energii oddanej (PLN)."""
+        return self.month_cost - self.month_export_value
+
+    @property
     def month_avg_price(self) -> float | None:
         """Średnia cena zapłacona w tym miesiącu (PLN/kWh, z dystrybucją)."""
         if self.month_import_kwh <= 0:
@@ -131,4 +136,64 @@ def summarize(days: list[DayUsage], today: date, days_in_month: int) -> UsageSum
         month_export_value=sum(d.export_value for d in month),
         month_days=month,
         month_cost_forecast=forecast,
+    )
+
+
+@dataclass(frozen=True)
+class YearSummary:
+    """Podsumowanie roku kalendarzowego (miesiące z API + bieżący miesiąc z danych dobowych)."""
+
+    year: int
+    months: list[DayUsage]
+    import_kwh: float
+    export_kwh: float
+    cost: float
+    export_value: float
+
+    @property
+    def balance(self) -> float:
+        """Bilans finansowy: koszt zakupu − wartość energii oddanej (PLN)."""
+        return self.cost - self.export_value
+
+    @property
+    def energy_balance(self) -> float:
+        """Bilans energii: pobrane − oddane (kWh)."""
+        return self.import_kwh - self.export_kwh
+
+    @property
+    def avg_buy_price(self) -> float | None:
+        return self.cost / self.import_kwh if self.import_kwh > 0 else None
+
+    @property
+    def avg_sell_price(self) -> float | None:
+        return self.export_value / self.export_kwh if self.export_kwh > 0 else None
+
+
+def summarize_year(
+    months: list[DayUsage], today: date, current_month: UsageSummary | None
+) -> YearSummary:
+    """Łączy zamknięte miesiące roku z bieżącym miesiącem.
+
+    Bieżący miesiąc bierzemy z danych dobowych (odświeżanych co godzinę), a jeśli ich
+    brak – z danych miesięcznych.
+    """
+    by_month = {
+        m.day.month: m for m in months if m.day.year == today.year and m.day.month <= today.month
+    }
+    if current_month is not None:
+        by_month[today.month] = DayUsage(
+            day=today.replace(day=1),
+            import_kwh=current_month.month_import_kwh,
+            export_kwh=current_month.month_export_kwh,
+            cost=current_month.month_cost,
+            export_value=current_month.month_export_value,
+        )
+    ordered = [by_month[k] for k in sorted(by_month)]
+    return YearSummary(
+        year=today.year,
+        months=ordered,
+        import_kwh=sum(m.import_kwh for m in ordered),
+        export_kwh=sum(m.export_kwh for m in ordered),
+        cost=sum(m.cost for m in ordered),
+        export_value=sum(m.export_value for m in ordered),
     )

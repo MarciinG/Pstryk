@@ -178,7 +178,8 @@ def test_smart_uses_battery_when_cheap_recharge_follows():
 
 
 # ------------------------------------------------------------------ PV
-from datetime import timedelta, timezone as _tz  # noqa: E402
+from datetime import timedelta  # noqa: E402
+from datetime import timezone as _tz
 
 from custom_components.pstryk_ems.planner import (  # noqa: E402
     PvState,

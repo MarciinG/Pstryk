@@ -185,6 +185,39 @@
       },
       "api_requests": {
         "name": "Zapytania do API w ostatniej godzinie"
+      },
+      "balance_month": {
+        "name": "Bilans finansowy w tym miesiącu"
+      },
+      "avg_sell_price_month": {
+        "name": "Średnia cena sprzedaży w tym miesiącu"
+      },
+      "energy_balance_month": {
+        "name": "Bilans energii w tym miesiącu"
+      },
+      "consumption_year": {
+        "name": "Zużycie w tym roku"
+      },
+      "cost_year": {
+        "name": "Koszt energii w tym roku"
+      },
+      "balance_year": {
+        "name": "Bilans finansowy w tym roku"
+      },
+      "avg_price_paid_year": {
+        "name": "Średnia zapłacona cena w tym roku"
+      },
+      "export_year": {
+        "name": "Oddane do sieci w tym roku"
+      },
+      "export_value_year": {
+        "name": "Wartość energii oddanej w tym roku"
+      },
+      "avg_sell_price_year": {
+        "name": "Średnia cena sprzedaży w tym roku"
+      },
+      "energy_balance_year": {
+        "name": "Bilans energii w tym roku"
       }
     },
     "binary_sensor": {

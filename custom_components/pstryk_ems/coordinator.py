@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import calendar
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -21,7 +21,6 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import PstrykApi, PstrykAuthError, PstrykError, PstrykRateLimitError
-from .usage import DayUsage, UsageSummary, summarize
 from .const import (
     CONF_API_KEY,
     CONF_AVG_LOAD_KW,
@@ -32,18 +31,18 @@ from .const import (
     CONF_EFFICIENCY,
     CONF_EXPENSIVE_PERCENT,
     CONF_EXPENSIVE_PRICE,
+    CONF_EXPORT_ALLOWED,
     CONF_IDLE_MODE,
     CONF_MAX_SOC,
     CONF_MIN_SOC,
     CONF_MIN_SPREAD,
-    CONF_SOC_ENTITY,
-    CONF_SOC_HYSTERESIS,
     CONF_PV_BATTERY_SHARE,
-    CONF_EXPORT_ALLOWED,
     CONF_PV_FORECAST_TODAY_ENTITY,
     CONF_PV_FORECAST_TOMORROW_ENTITY,
     CONF_PV_MIN_POWER_KW,
     CONF_PV_POWER_ENTITY,
+    CONF_SOC_ENTITY,
+    CONF_SOC_HYSTERESIS,
     CONF_THRESHOLD_MODE,
     CONF_WINDOW_HOURS,
     DEFAULT_OPTIONS,
@@ -52,9 +51,10 @@ from .const import (
     MIN_FETCH_INTERVAL_MINUTES,
     OVERRIDE_PLAN,
     STORAGE_VERSION,
-    USAGE_INTERVAL_MINUTES,
     TOMORROW_PRICES_HOUR,
     UPDATE_INTERVAL_MINUTES,
+    USAGE_INTERVAL_MINUTES,
+    YEAR_INTERVAL_HOURS,
 )
 from .planner import (
     Plan,
@@ -66,6 +66,7 @@ from .planner import (
     update_discharge_lock,
     update_pv_flag,
 )
+from .usage import DayUsage, UsageSummary, YearSummary, summarize, summarize_year
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -83,6 +84,7 @@ class PstrykData:
     planned_mode: str = ""
     override: str = OVERRIDE_PLAN
     usage: UsageSummary | None = None
+    year: YearSummary | None = None
     last_usage_fetch: datetime | None = None
     api_requests_last_hour: int = 0
     window_hours: int = 3
@@ -155,6 +157,9 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         self._usage_days: list[DayUsage] = []
         self._last_usage_fetch: datetime | None = None
         self._last_usage_attempt: datetime | None = None
+        self._year_months: list[DayUsage] = []
+        self._last_year_fetch: datetime | None = None
+        self._last_year_attempt: datetime | None = None
         self._store: Store = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
 
     # ------------------------------------------------------------ persistence
@@ -172,6 +177,8 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             self._last_fetch = _dt(data.get("last_fetch"))
             self._usage_days = [DayUsage.from_dict(d) for d in data.get("usage", [])]
             self._last_usage_fetch = _dt(data.get("last_usage_fetch"))
+            self._year_months = [DayUsage.from_dict(d) for d in data.get("months", [])]
+            self._last_year_fetch = _dt(data.get("last_year_fetch"))
             now = dt_util.utcnow()
             for ts in data.get("requests", []):
                 moment = _dt(ts)
@@ -197,6 +204,10 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
                 self._last_usage_fetch.isoformat() if self._last_usage_fetch else None
             ),
             "requests": [t.isoformat() for t in self.api.request_log],
+            "months": [d.as_dict() for d in self._year_months],
+            "last_year_fetch": (
+                self._last_year_fetch.isoformat() if self._last_year_fetch else None
+            ),
         }
 
     # ------------------------------------------------------------------ helpers
@@ -269,13 +280,16 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         planned = make_plan(self._slots, now, soc, self.cfg, self._discharge_locked, pv)
         plan = apply_override(planned, self.override, soc, self.cfg, self._discharge_locked)
         usage = None
+        year = None
+        today = dt_util.now().date()
         if self._usage_days:
-            today = dt_util.now().date()
             usage = summarize(
                 self._usage_days,
                 today,
                 calendar.monthrange(today.year, today.month)[1],
             )
+        if self._year_months or usage is not None:
+            year = summarize_year(self._year_months, today, usage)
         return PstrykData(
             slots=self._slots,
             plan=plan,
@@ -286,6 +300,7 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             planned_mode=planned.mode.value,
             override=self.override,
             usage=usage,
+            year=year,
             last_usage_fetch=self._last_usage_fetch,
             api_requests_last_hour=self.api.requests_last_hour(),
             window_hours=self.window_hours,
@@ -301,6 +316,30 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         if dt_util.as_local(self._last_usage_fetch).date() != dt_util.now().date():
             return True
         return now - self._last_usage_fetch >= timedelta(minutes=USAGE_INTERVAL_MINUTES - 5)
+
+    def _needs_year(self, now: datetime) -> bool:
+        if self._last_year_attempt and now - self._last_year_attempt < timedelta(hours=1):
+            return False
+        if self._last_year_fetch is None:
+            return True
+        last = dt_util.as_local(self._last_year_fetch)
+        local = dt_util.as_local(now)
+        if (last.year, last.month) != (local.year, local.month):
+            return True  # nowy miesiąc – zamknięty miesiąc ma już pełne dane
+        return now - self._last_year_fetch >= timedelta(hours=YEAR_INTERVAL_HOURS)
+
+    async def _fetch_year(self, now: datetime) -> None:
+        self._last_year_attempt = now
+        today = dt_util.now().date()
+        start = dt_util.start_of_local_day(today.replace(month=1, day=1))
+        nxt = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+        end = dt_util.start_of_local_day(nxt)
+        months = await self.api.async_get_monthly_usage(
+            start, end, dt_util.get_default_time_zone()
+        )
+        if months:
+            self._year_months = months
+            self._last_year_fetch = now
 
     async def _fetch_prices(self, now: datetime) -> None:
         self._last_attempt = now
@@ -383,6 +422,20 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
                 raise ConfigEntryAuthFailed(str(err)) from err
             except PstrykError as err:
                 _LOGGER.warning("Nie udało się pobrać danych z licznika: %s", err)
+        # Podsumowanie roczne – najniższy priorytet, raz na 12 h
+        if (
+            not self._needs_usage(now)
+            and self._needs_year(now)
+            # Zawsze zostawiamy 1 wolne zapytanie na ceny (np. ceny na jutro)
+            and self.api.budget_left(reserve=1)
+        ):
+            try:
+                await self._fetch_year(now)
+                changed = True
+            except PstrykAuthError as err:
+                raise ConfigEntryAuthFailed(str(err)) from err
+            except PstrykError as err:
+                _LOGGER.warning("Nie udało się pobrać danych rocznych: %s", err)
         if changed:
             self._save()
         return self._build()

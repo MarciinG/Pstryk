@@ -1,7 +1,7 @@
 """Test blueprintu automatyzacji."""
 
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections import deque
 from datetime import datetime, timedelta, timezone, tzinfo
-import logging
 from typing import Any
 
 import aiohttp
@@ -174,6 +174,21 @@ class PstrykApi:
             {
                 "metrics": "meter_values,cost",
                 "resolution": "day",
+                "for_tz": "Europe/Warsaw",
+                "window_start": _iso_utc(window_start),
+                "window_end": _iso_utc(window_end),
+            }
+        )
+        return parse_daily_usage(payload, tz)
+
+    async def async_get_monthly_usage(
+        self, window_start: datetime, window_end: datetime, tz: tzinfo
+    ) -> list[DayUsage]:
+        """Miesięczne zużycie, oddanie i koszty (do podsumowań rocznych)."""
+        payload = await self._get(
+            {
+                "metrics": "meter_values,cost",
+                "resolution": "month",
                 "for_tz": "Europe/Warsaw",
                 "window_start": _iso_utc(window_start),
                 "window_end": _iso_utc(window_end),

@@ -18,10 +18,10 @@ Strategia dla godzin pośrednich (idle_mode):
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone, tzinfo
 from enum import StrEnum
-import math
 
 from .const import (
     IDLE_AUTO,

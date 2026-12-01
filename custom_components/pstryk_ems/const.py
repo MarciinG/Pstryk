@@ -90,6 +90,8 @@ MAX_DATA_AGE_HOURS = 6
 MIN_FETCH_INTERVAL_MINUTES = 30
 # Jak często pobierać dane z licznika (zużycie, koszty)
 USAGE_INTERVAL_MINUTES = 60
+# Dane miesięczne (podsumowania roczne) – zamknięte miesiące się nie zmieniają
+YEAR_INTERVAL_HOURS = 12
 
 # Ręczne sterowanie trybem magazynu
 OVERRIDE_PLAN = "plan"

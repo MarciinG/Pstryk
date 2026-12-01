@@ -202,6 +202,31 @@ def _month_cost_attrs(d: PstrykData) -> dict[str, Any]:
     }
 
 
+def _year(d: PstrykData, fn: Callable[[Any], Any]) -> Any:
+    return fn(d.year) if d.year is not None and d.year.months else None
+
+
+def _year_attrs(d: PstrykData) -> dict[str, Any]:
+    if d.year is None:
+        return {}
+    y = d.year
+    return {
+        "year": y.year,
+        "monthly": [
+            {
+                "month": m.day.strftime("%Y-%m"),
+                "kwh": round(m.import_kwh, 3),
+                "cost": round(m.cost, 2),
+                "avg_price": round(m.cost / m.import_kwh, 4) if m.import_kwh > 0 else None,
+                "export_kwh": round(m.export_kwh, 3),
+                "export_value": round(m.export_value, 2),
+                "balance": round(m.cost - m.export_value, 2),
+            }
+            for m in y.months
+        ],
+    }
+
+
 def _price_sensor(key: str, **kwargs: Any) -> PstrykSensorDescription:
     return PstrykSensorDescription(
         key=key,
@@ -381,6 +406,92 @@ SENSORS: tuple[PstrykSensorDescription, ...] = (
         "avg_price_paid_month",
         value_fn=lambda d: _usage(d, lambda u: _round(u.month_avg_price)),
     ),
+    # ---------------- Bilanse i średnie: miesiąc ----------------
+    PstrykSensorDescription(
+        key="balance_month",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="PLN",
+        suggested_display_precision=2,
+        icon="mdi:scale-balance",
+        value_fn=lambda d: _usage(d, lambda u: round(u.month_balance, 2)),
+    ),
+    _price_sensor(
+        "avg_sell_price_month",
+        entity_registry_enabled_default=False,
+        value_fn=lambda d: _usage(
+            d,
+            lambda u: _round(u.month_export_value / u.month_export_kwh)
+            if u.month_export_kwh > 0
+            else None,
+        ),
+    ),
+    PstrykSensorDescription(
+        key="energy_balance_month",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=1,
+        entity_registry_enabled_default=False,
+        value_fn=lambda d: _usage(
+            d, lambda u: round(u.month_import_kwh - u.month_export_kwh, 3)
+        ),
+    ),
+    # ---------------- Rok ----------------
+    PstrykSensorDescription(
+        key="consumption_year",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=0,
+        value_fn=lambda d: _year(d, lambda y: round(y.import_kwh, 3)),
+    ),
+    PstrykSensorDescription(
+        key="cost_year",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="PLN",
+        suggested_display_precision=2,
+        value_fn=lambda d: _year(d, lambda y: round(y.cost, 2)),
+        attrs_fn=_year_attrs,
+    ),
+    PstrykSensorDescription(
+        key="balance_year",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="PLN",
+        suggested_display_precision=2,
+        icon="mdi:scale-balance",
+        value_fn=lambda d: _year(d, lambda y: round(y.balance, 2)),
+    ),
+    _price_sensor(
+        "avg_price_paid_year",
+        value_fn=lambda d: _year(d, lambda y: _round(y.avg_buy_price)),
+    ),
+    PstrykSensorDescription(
+        key="export_year",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=0,
+        entity_registry_enabled_default=False,
+        value_fn=lambda d: _year(d, lambda y: round(y.export_kwh, 3)),
+    ),
+    PstrykSensorDescription(
+        key="export_value_year",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="PLN",
+        suggested_display_precision=2,
+        entity_registry_enabled_default=False,
+        value_fn=lambda d: _year(d, lambda y: round(y.export_value, 2)),
+    ),
+    _price_sensor(
+        "avg_sell_price_year",
+        entity_registry_enabled_default=False,
+        value_fn=lambda d: _year(d, lambda y: _round(y.avg_sell_price)),
+    ),
+    PstrykSensorDescription(
+        key="energy_balance_year",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=0,
+        entity_registry_enabled_default=False,
+        value_fn=lambda d: _year(d, lambda y: round(y.energy_balance, 3)),
+    ),
     # ---------------- Diagnostyka ----------------
     PstrykSensorDescription(
         key="last_price_update",
@@ -416,7 +527,7 @@ class PstrykSensor(PstrykEntity, SensorEntity):
     entity_description: PstrykSensorDescription
     # Duże listy nie trafiają do bazy historii (recorder)
     _unrecorded_attributes = frozenset(
-        {"today", "tomorrow", "schedule", "charge_hours", "discharge_hours", "daily"}
+        {"today", "tomorrow", "schedule", "charge_hours", "discharge_hours", "daily", "monthly"}
     )
 
     def __init__(self, coordinator, description: PstrykSensorDescription) -> None:

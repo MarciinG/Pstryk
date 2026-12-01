@@ -3,6 +3,14 @@
 Nowe wydanie tworzy się automatycznie po zmianie wersji w
 `custom_components/pstryk_ems/manifest.json`. Opis wydania pochodzi z sekcji poniżej.
 
+## [0.0.3]
+
+### Nowości
+- Bilans finansowy miesięczny i roczny (koszt zakupu − wartość energii oddanej)
+- Zużycie, koszt i średnia zapłacona cena od początku roku, z rozbiciem na miesiące (atrybut `monthly`)
+- Średnia cena sprzedaży, energia oddana i bilans energii (kWh) – miesięcznie i rocznie, domyślnie wyłączone
+- Dane roczne pobierane raz na 12 h, z zachowaniem limitu 3 zapytań/h
+
 ## [0.0.2]
 
 ### Nowości

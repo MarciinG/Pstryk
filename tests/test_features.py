@@ -3,9 +3,9 @@
 from datetime import date, timedelta
 
 import pytest
-
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.pstryk_ems.api import PstrykRateLimitError
 from custom_components.pstryk_ems.const import API_BASE_URL, CONF_SOC_ENTITY
@@ -16,7 +16,12 @@ from custom_components.pstryk_ems.planner import (
     cheapest_window,
     make_plan,
 )
-from custom_components.pstryk_ems.usage import parse_daily_usage, summarize
+from custom_components.pstryk_ems.usage import (
+    DayUsage,
+    parse_daily_usage,
+    summarize,
+    summarize_year,
+)
 
 from .helpers import at, slots
 from .test_init import DAY, _calls, _setup, api_payload
@@ -69,8 +74,9 @@ def test_apply_override_respects_soc():
 
 
 async def test_api_budget_blocks_fourth_request(hass, warsaw, aioclient_mock, freezer):
-    from custom_components.pstryk_ems.api import PstrykApi
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    from custom_components.pstryk_ems.api import PstrykApi
 
     aioclient_mock.get(API_BASE_URL, json=api_payload([0.5]))
     api = PstrykApi(async_get_clientsession(hass), "k")
@@ -88,8 +94,20 @@ async def _mock_both(aioclient_mock, freezer, hour):
     start = dt_util.start_of_local_day()
     aioclient_mock.get(API_BASE_URL, params={"metrics": "pricing"},
                        json=api_payload(DAY * 2, start=start))
-    aioclient_mock.get(API_BASE_URL, params={"metrics": "meter_values,cost"},
+    aioclient_mock.get(API_BASE_URL,
+                       params={"metrics": "meter_values,cost", "resolution": "day"},
                        json=usage_payload(start, [(7.5, 6.25)]))
+    year_start = dt_util.start_of_local_day(date(2026, 1, 1))
+    months = [{"start": dt_util.as_utc(dt_util.start_of_local_day(date(2026, m, 1)))
+               .strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "end": "x",
+               "metrics": {"meter_values": {"energy_active_import_register": 300.0},
+                           "cost": {"energy_import_cost": 240.0}}}
+              for m in range(1, 13)]
+    del year_start
+    aioclient_mock.get(API_BASE_URL,
+                       params={"metrics": "meter_values,cost", "resolution": "month"},
+                       json={"frames": months})
     freezer.move_to(f"2026-12-01T{hour:02d}:10:00+01:00")
 
 
@@ -99,7 +117,21 @@ async def test_usage_sensors_and_cache(hass, warsaw, aioclient_mock, freezer):
     assert hass.states.get("sensor.pstryk_consumption_today").state == "7.5"
     assert hass.states.get("sensor.pstryk_cost_today").state == "6.25"
     assert hass.states.get("sensor.pstryk_cost_month").state == "6.25"
+    # ceny + dane dobowe; dane roczne czekają, aż zwolni się zapas na ceny
     assert hass.states.get("sensor.pstryk_api_requests").state == "2"
+    assert hass.states.get("sensor.pstryk_cost_year").state == "6.25"
+    freezer.tick(timedelta(minutes=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    # 11 zamkniętych miesięcy z danych miesięcznych + grudzień z danych dobowych
+    assert float(hass.states.get("sensor.pstryk_consumption_year").state) == 11 * 300 + 7.5
+    assert float(hass.states.get("sensor.pstryk_cost_year").state) == 11 * 240 + 6.25
+    assert float(hass.states.get("sensor.pstryk_balance_year").state) == 11 * 240 + 6.25
+    assert float(hass.states.get("sensor.pstryk_balance_month").state) == 6.25
+    assert float(hass.states.get("sensor.pstryk_avg_price_paid_year").state) == round(
+        (11 * 240 + 6.25) / (11 * 300 + 7.5), 4)
+    monthly = hass.states.get("sensor.pstryk_cost_year").attributes["monthly"]
+    assert len(monthly) == 12 and monthly[0]["month"] == "2026-01"
     assert hass.states.get("sensor.pstryk_cheapest_window_price").state not in ("unknown", None)
     assert hass.states.get("sensor.pstryk_tomorrow_avg_price").state != "unknown"
 
@@ -107,8 +139,9 @@ async def test_usage_sensors_and_cache(hass, warsaw, aioclient_mock, freezer):
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert _calls(aioclient_mock) == 1
-    assert _calls(aioclient_mock, "meter_values,cost") == 1
-    assert hass.states.get("sensor.pstryk_buy_price").state == "0.3"
+    assert _calls(aioclient_mock, "meter_values,cost") == 3  # dobowe ×2 (po godzinie) + roczne
+    assert hass.states.get("sensor.pstryk_buy_price").state == "0.32"  # 03:11
+    assert float(hass.states.get("sensor.pstryk_cost_year").state) == 11 * 240 + 6.25
 
 
 async def test_override_select_and_switch(hass, warsaw, aioclient_mock, freezer):
@@ -145,10 +178,27 @@ async def test_refresh_button_respects_limit(hass, warsaw, aioclient_mock, freez
 
 
 async def test_diagnostics_redacts_key(hass, warsaw, aioclient_mock, freezer):
-    from custom_components.pstryk_ems.diagnostics import async_get_config_entry_diagnostics
+    from custom_components.pstryk_ems.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
 
     await _mock_both(aioclient_mock, freezer, 2)
     entry = await _setup(hass)
     diag = await async_get_config_entry_diagnostics(hass, entry)
     assert diag["entry"]["data"]["api_key"] == "**REDACTED**"
     assert diag["plan"]["mode"] in ("charge", "hold", "battery", "auto")
+
+
+def test_summarize_year_with_export():
+    months = [DayUsage(date(2026, m, 1), 100.0, 40.0, 80.0, 10.0) for m in (1, 2, 3)]
+    y = summarize_year(months, date(2026, 3, 15), None)
+    assert y.import_kwh == 300 and y.cost == 240 and y.export_value == 30
+    assert y.balance == 210 and y.energy_balance == 180
+    assert y.avg_buy_price == 0.8 and y.avg_sell_price == 0.25
+    # Bieżący miesiąc z danych dobowych zastępuje miesięczny
+    cur = summarize([DayUsage(date(2026, 3, 1), 5.0, 0.0, 4.0, 0.0)], date(2026, 3, 15), 31)
+    y = summarize_year(months, date(2026, 3, 15), cur)
+    assert y.import_kwh == 205 and y.cost == 164
+    # Miesiące z poprzedniego roku są pomijane
+    old = [DayUsage(date(2025, 12, 1), 999.0, 0.0, 999.0, 0.0)]
+    assert summarize_year(old, date(2026, 1, 5), None).cost == 0

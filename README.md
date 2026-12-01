@@ -163,6 +163,10 @@ i tak doładuje go z sieci za 0,45 zł.
 | `sensor.pstryk_cost_today`, `_yesterday`, `_month` | koszt brutto z dystrybucją i podatkami; `cost_month` ma atrybuty `forecast` (prognoza na miesiąc), `daily` |
 | `sensor.pstryk_avg_price_paid_month` | średnia faktycznie zapłacona cena w tym miesiącu (zł/kWh) |
 | `sensor.pstryk_export_today`, `_month`, `sensor.pstryk_export_value_month` | energia oddana do sieci – domyślnie wyłączone, włącz, jeśli oddajesz |
+| `sensor.pstryk_balance_month`, `sensor.pstryk_balance_year` | **bilans finansowy**: koszt zakupu − wartość energii oddanej (bez eksportu = koszt) |
+| `sensor.pstryk_consumption_year`, `sensor.pstryk_cost_year` | zużycie i koszt od początku roku; `cost_year` ma atrybut `monthly` (kWh, koszt, średnia cena, bilans dla każdego miesiąca) |
+| `sensor.pstryk_avg_price_paid_year` | średnia faktycznie zapłacona cena od początku roku |
+| `sensor.pstryk_avg_sell_price_month`, `_year`, `sensor.pstryk_export_year`, `sensor.pstryk_export_value_year`, `sensor.pstryk_energy_balance_month`, `_year` | sprzedaż i bilans energii (pobrane − oddane, kWh) – domyślnie wyłączone |
 
 **Panel Energia:** Ustawienia → Pulpity → Energia → Zużycie z sieci → `sensor.pstryk_consumption_today`,
 koszt: „Użyj encji z aktualną ceną” → `sensor.pstryk_buy_price`.
@@ -184,7 +188,8 @@ Regulamin API Pstryka pozwala na **3 zapytania na godzinę**. Integracja:
 - nigdy nie wysyła więcej niż 3 zapytań w ciągu godziny (licznik przetrwa restart);
 - zapamiętuje ceny i dane licznika, więc restart HA nie zużywa zapytań;
 - ceny mają pierwszeństwo – dane licznika pobiera tylko, gdy zostaje zapas na ceny;
-- ceny na jutro sprawdza od 13:00 co 30 minut, aż się pojawią.
+- ceny na jutro sprawdza od 13:00 co 30 minut, aż się pojawią;
+- dane roczne (miesięczne) pobiera raz na 12 godzin – pierwszy raz około godziny po instalacji.
 
 ## Wybór falownika pod tę integrację
 
