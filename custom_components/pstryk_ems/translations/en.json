@@ -1,0 +1,136 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Pstryk",
+        "description": "Enter your Pstryk API key.",
+        "data": {
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "Find it in the Pstryk app: Account → Devices and integrations → API."
+        }
+      },
+      "reauth_confirm": {
+        "title": "New API key",
+        "description": "The API key stopped working. Enter a new one.",
+        "data": {
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "Find it in the Pstryk app: Account → Devices and integrations → API."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid API key",
+      "cannot_connect": "Cannot connect to Pstryk API"
+    },
+    "abort": {
+      "already_configured": "This key is already configured",
+      "reauth_successful": "Key updated"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Battery strategy",
+        "data": {
+          "threshold_mode": "How cheap/expensive hours are determined",
+          "cheap_price": "Cheap price threshold (fixed thresholds mode)",
+          "expensive_price": "Expensive price threshold (fixed thresholds mode)",
+          "cheap_percent": "Share of cheapest hours (relative mode)",
+          "expensive_percent": "Share of most expensive hours (relative mode)",
+          "soc_entity": "Battery state of charge sensor (SoC %)",
+          "min_soc": "Minimum SoC (reserve)",
+          "max_soc": "Target SoC when charging from grid",
+          "capacity_kwh": "Battery capacity (0 = don't calculate)",
+          "charge_power_kw": "Grid charging power (0 = don't calculate)",
+          "avg_load_kw": "Average house load in expensive hours (0 = don't calculate)",
+          "efficiency": "Battery round-trip efficiency",
+          "min_spread": "Minimum profit for grid charging",
+          "idle_mode": "Behaviour in mid-price hours"
+        },
+        "data_description": {
+          "soc_entity": "Optional. Without it the integration can't size charging windows.",
+          "capacity_kwh": "With charge power and SoC lets the planner pick only as many cheapest hours as needed.",
+          "avg_load_kw": "Keeps energy for the most expensive hours when the battery can't cover the whole period.",
+          "min_spread": "Grid charging only if: price now ≤ expensive price × efficiency − this value."
+        }
+      }
+    },
+    "error": {
+      "soc_range": "Minimum SoC must be lower than target SoC",
+      "price_range": "Cheap threshold must be lower than expensive threshold"
+    }
+  },
+  "selector": {
+    "threshold_mode": {
+      "options": {
+        "flags": "Pstryk flags (cheap/expensive as marked by Pstryk)",
+        "absolute": "Fixed price thresholds (PLN/kWh)",
+        "relative": "Relative: X% cheapest and most expensive hours"
+      }
+    },
+    "idle_mode": {
+      "options": {
+        "hold": "Grid powers house, battery waits for expensive hours",
+        "auto": "Normal inverter operation (self-consumption)"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "buy_price": {
+        "name": "Buy price"
+      },
+      "sell_price": {
+        "name": "Sell price"
+      },
+      "next_buy_price": {
+        "name": "Next hour buy price"
+      },
+      "today_min_price": {
+        "name": "Today min price"
+      },
+      "today_max_price": {
+        "name": "Today max price"
+      },
+      "today_avg_price": {
+        "name": "Today average price"
+      },
+      "battery_mode": {
+        "name": "Battery mode",
+        "state": {
+          "charge": "Charge from grid",
+          "battery": "Power from battery",
+          "hold": "Grid, hold battery",
+          "auto": "Automatic (self-consumption)"
+        }
+      },
+      "next_charge": {
+        "name": "Next grid charge"
+      },
+      "next_discharge": {
+        "name": "Next battery discharge"
+      }
+    },
+    "binary_sensor": {
+      "cheap_now": {
+        "name": "Cheap energy"
+      },
+      "expensive_now": {
+        "name": "Expensive energy"
+      },
+      "charge_from_grid": {
+        "name": "Charge battery from grid"
+      },
+      "use_battery": {
+        "name": "Power house from battery"
+      },
+      "tomorrow_available": {
+        "name": "Tomorrow prices available"
+      }
+    }
+  }
+}

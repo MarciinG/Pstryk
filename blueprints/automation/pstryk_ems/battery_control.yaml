@@ -1,0 +1,105 @@
+blueprint:
+  name: Pstryk – sterowanie magazynem energii
+  description: >
+    Przełącza falownik / magazyn energii zgodnie z trybem wyznaczonym przez
+    integrację Pstryk Energy Manager:
+
+    • **charge** – tania energia: dom z sieci + ładowanie magazynu z sieci
+
+    • **battery** – droga energia: dom zasilany z magazynu
+
+    • **hold** – cena pośrednia: dom z sieci, magazyn się nie rozładowuje
+
+    • **auto** – cena pośrednia: normalna praca falownika (autokonsumpcja)
+
+
+    Dla każdego trybu wskaż akcje właściwe dla Twojego falownika
+    (np. zmiana trybu pracy, włączenie ładowania z sieci, limit rozładowania).
+  domain: automation
+  input:
+    mode_sensor:
+      name: Czujnik trybu magazynu
+      description: Encja „Tryb magazynu” z integracji Pstryk Energy Manager.
+      selector:
+        entity:
+          filter:
+            - integration: pstryk_ems
+              domain: sensor
+    enable_entity:
+      name: Przełącznik automatyki (opcjonalny)
+      description: >
+        Np. input_boolean. Gdy jest wyłączony, automatyzacja nic nie zmienia
+        (przydatne do ręcznego sterowania). Zostaw puste, by działała zawsze.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: [input_boolean, switch]
+    charge_actions:
+      name: "Akcje: TANIO – ładuj magazyn z sieci"
+      default: []
+      selector:
+        action: {}
+    battery_actions:
+      name: "Akcje: DROGO – zasilaj dom z magazynu"
+      default: []
+      selector:
+        action: {}
+    hold_actions:
+      name: "Akcje: pośrednio – dom z sieci, magazyn czeka"
+      default: []
+      selector:
+        action: {}
+    auto_actions:
+      name: "Akcje: pośrednio – normalna praca falownika"
+      default: []
+      selector:
+        action: {}
+    notify_enabled:
+      name: Powiadomienie w aplikacji o zmianie trybu
+      default: false
+      selector:
+        boolean: {}
+
+mode: queued
+max: 5
+
+variables:
+  mode_sensor: !input mode_sensor
+  enable_entity: !input enable_entity
+  notify_enabled: !input notify_enabled
+
+triggers:
+  - trigger: state
+    entity_id: !input mode_sensor
+    not_to: [unavailable, unknown]
+  - trigger: homeassistant
+    event: start
+  - trigger: event
+    event_type: automation_reloaded
+
+conditions:
+  - condition: template
+    value_template: "{{ enable_entity in ['', none] or is_state(enable_entity, 'on') }}"
+  - condition: template
+    value_template: "{{ states(mode_sensor) in ['charge', 'battery', 'hold', 'auto'] }}"
+
+actions:
+  - choose:
+      - conditions: "{{ is_state(mode_sensor, 'charge') }}"
+        sequence: !input charge_actions
+      - conditions: "{{ is_state(mode_sensor, 'battery') }}"
+        sequence: !input battery_actions
+      - conditions: "{{ is_state(mode_sensor, 'hold') }}"
+        sequence: !input hold_actions
+      - conditions: "{{ is_state(mode_sensor, 'auto') }}"
+        sequence: !input auto_actions
+  - if: "{{ notify_enabled }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: pstryk_battery_mode
+          title: "Magazyn energii: {{ states(mode_sensor) }}"
+          message: >
+            {{ state_attr(mode_sensor, 'reason') }}
+            (cena {{ state_attr(mode_sensor, 'current_price') }} zł/kWh)

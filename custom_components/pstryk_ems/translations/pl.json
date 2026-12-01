@@ -1,0 +1,136 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Pstryk",
+        "description": "Podaj klucz API z aplikacji Pstryk.",
+        "data": {
+          "api_key": "Klucz API"
+        },
+        "data_description": {
+          "api_key": "Klucz znajdziesz w aplikacji Pstryk: Konto → Urządzenia i integracje → API."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Nowy klucz API",
+        "description": "Klucz API przestał działać. Podaj nowy.",
+        "data": {
+          "api_key": "Klucz API"
+        },
+        "data_description": {
+          "api_key": "Klucz znajdziesz w aplikacji Pstryk: Konto → Urządzenia i integracje → API."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Nieprawidłowy klucz API",
+      "cannot_connect": "Nie można połączyć się z API Pstryk"
+    },
+    "abort": {
+      "already_configured": "Ten klucz jest już skonfigurowany",
+      "reauth_successful": "Klucz zaktualizowany"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Strategia magazynu energii",
+        "data": {
+          "threshold_mode": "Sposób wyznaczania taniej/drogiej energii",
+          "cheap_price": "Próg taniej energii (tryb: stałe progi)",
+          "expensive_price": "Próg drogiej energii (tryb: stałe progi)",
+          "cheap_percent": "Udział najtańszych godzin (tryb: względny)",
+          "expensive_percent": "Udział najdroższych godzin (tryb: względny)",
+          "soc_entity": "Czujnik stanu naładowania magazynu (SoC %)",
+          "min_soc": "Minimalny SoC (rezerwa)",
+          "max_soc": "Docelowy SoC przy ładowaniu z sieci",
+          "capacity_kwh": "Pojemność magazynu (0 = nie licz)",
+          "charge_power_kw": "Moc ładowania z sieci (0 = nie licz)",
+          "avg_load_kw": "Średni pobór domu w drogich godzinach (0 = nie licz)",
+          "efficiency": "Sprawność cyklu magazynu",
+          "min_spread": "Minimalny zysk z ładowania z sieci",
+          "idle_mode": "Co robić w godzinach o cenie pośredniej"
+        },
+        "data_description": {
+          "soc_entity": "Opcjonalny. Bez niego integracja nie zna stanu magazynu i nie liczy, ile godzin ładowania potrzeba.",
+          "capacity_kwh": "Razem z mocą ładowania i SoC pozwala wybrać tylko tyle najtańszych godzin, ile potrzeba do naładowania.",
+          "avg_load_kw": "Pozwala zachować energię na najdroższe godziny, gdy magazyn nie wystarczy na cały drogi okres.",
+          "min_spread": "Ładowanie z sieci tylko gdy: cena teraz ≤ cena drogich godzin × sprawność − ta wartość."
+        }
+      }
+    },
+    "error": {
+      "soc_range": "Minimalny SoC musi być mniejszy od docelowego",
+      "price_range": "Próg taniej energii musi być niższy od progu drogiej"
+    }
+  },
+  "selector": {
+    "threshold_mode": {
+      "options": {
+        "flags": "Flagi Pstryka (tania/droga godzina wg Pstryka)",
+        "absolute": "Stałe progi cenowe (PLN/kWh)",
+        "relative": "Względnie: X% najtańszych i najdroższych godzin"
+      }
+    },
+    "idle_mode": {
+      "options": {
+        "hold": "Dom z sieci, magazyn czeka na drogie godziny",
+        "auto": "Normalna praca falownika (autokonsumpcja)"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "buy_price": {
+        "name": "Cena zakupu energii"
+      },
+      "sell_price": {
+        "name": "Cena sprzedaży energii"
+      },
+      "next_buy_price": {
+        "name": "Cena zakupu w następnej godzinie"
+      },
+      "today_min_price": {
+        "name": "Najniższa cena dziś"
+      },
+      "today_max_price": {
+        "name": "Najwyższa cena dziś"
+      },
+      "today_avg_price": {
+        "name": "Średnia cena dziś"
+      },
+      "battery_mode": {
+        "name": "Tryb magazynu",
+        "state": {
+          "charge": "Ładowanie z sieci",
+          "battery": "Zasilanie z magazynu",
+          "hold": "Dom z sieci, magazyn czeka",
+          "auto": "Praca automatyczna"
+        }
+      },
+      "next_charge": {
+        "name": "Następne ładowanie z sieci"
+      },
+      "next_discharge": {
+        "name": "Następne zasilanie z magazynu"
+      }
+    },
+    "binary_sensor": {
+      "cheap_now": {
+        "name": "Tania energia"
+      },
+      "expensive_now": {
+        "name": "Droga energia"
+      },
+      "charge_from_grid": {
+        "name": "Ładuj magazyn z sieci"
+      },
+      "use_battery": {
+        "name": "Zasilaj dom z magazynu"
+      },
+      "tomorrow_available": {
+        "name": "Ceny na jutro dostępne"
+      }
+    }
+  }
+}

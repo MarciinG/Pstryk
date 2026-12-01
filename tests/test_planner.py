@@ -1,0 +1,111 @@
+"""Testy logiki planowania."""
+
+from custom_components.pstryk_ems.const import (
+    IDLE_AUTO,
+    THRESHOLD_ABSOLUTE,
+    THRESHOLD_RELATIVE,
+)
+from custom_components.pstryk_ems.planner import Mode, PlannerConfig, make_plan
+
+from .helpers import at, slots
+
+# Typowa doba: tania noc, droga poranna i wieczorna szczytówka
+DAY = [0.40, 0.35, 0.30, 0.32, 0.38, 0.55, 0.90, 1.20, 1.10, 0.70,
+       0.60, 0.50, 0.45, 0.50, 0.60, 0.75, 0.95, 1.40, 1.60, 1.50,
+       1.10, 0.80, 0.60, 0.45]
+
+ABS = PlannerConfig(threshold_mode=THRESHOLD_ABSOLUTE, cheap_price=0.5,
+                    expensive_price=1.0, min_spread=0.1, efficiency=90)
+
+
+def test_cheap_hour_charges():
+    plan = make_plan(slots(DAY), at(2, 10), soc=40, cfg=ABS)
+    assert plan.mode == Mode.CHARGE
+    assert plan.target_price is not None
+
+
+def test_expensive_hour_uses_battery():
+    plan = make_plan(slots(DAY), at(18, 30), soc=80, cfg=ABS)
+    assert plan.mode == Mode.BATTERY
+
+
+def test_expensive_but_battery_empty_holds():
+    plan = make_plan(slots(DAY), at(18), soc=10, cfg=ABS)
+    assert plan.mode == Mode.HOLD
+    assert "rozładowany" in plan.reason
+
+
+def test_mid_price_follows_idle_mode():
+    assert make_plan(slots(DAY), at(10), 50, ABS).mode == Mode.HOLD
+    cfg = PlannerConfig(**{**ABS.__dict__, "idle_mode": IDLE_AUTO})
+    assert make_plan(slots(DAY), at(10), 50, cfg).mode == Mode.AUTO
+
+
+def test_full_battery_does_not_charge():
+    plan = make_plan(slots(DAY), at(2), soc=100, cfg=ABS)
+    assert plan.mode == Mode.HOLD
+    assert "pełny" in plan.reason
+
+
+def test_charges_only_cheapest_hours_needed():
+    # 10 kWh, brakuje 50% = 5 kWh, moc 5 kW -> 1 godzina: najtańsza z 0..4 to 02:00
+    cfg = PlannerConfig(**{**ABS.__dict__, "capacity_kwh": 10, "charge_power_kw": 5})
+    plan = make_plan(slots(DAY), at(0), soc=50, cfg=cfg)
+    assert [s.start.hour for s in plan.charge_slots] == [2]
+    assert plan.mode == Mode.HOLD
+    assert make_plan(slots(DAY), at(2), soc=50, cfg=cfg).mode == Mode.CHARGE
+
+
+def test_small_spread_blocks_charging():
+    flat = [0.45] * 6 + [0.52] * 6 + [0.45] * 12
+    cfg = PlannerConfig(threshold_mode=THRESHOLD_ABSOLUTE, cheap_price=0.46,
+                        expensive_price=0.50, min_spread=0.1, efficiency=90)
+    plan = make_plan(slots(flat), at(1), soc=30, cfg=cfg)
+    assert plan.mode != Mode.CHARGE
+    assert "różnica" in plan.reason
+
+
+def test_discharge_saved_for_most_expensive_hours():
+    # 10 kWh, SoC 35%, min 15% -> 2 kWh ~1.9 kWh netto, dom 2 kW -> < 1 h:
+    # magazyn powinien poczekać na 18:00 (1.60 zł)
+    cfg = PlannerConfig(**{**ABS.__dict__, "capacity_kwh": 10, "avg_load_kw": 2})
+    plan = make_plan(slots(DAY), at(17), soc=35, cfg=cfg)
+    assert plan.mode == Mode.HOLD
+    assert [s.start.hour for s in plan.discharge_slots] == [18]
+    assert make_plan(slots(DAY), at(18), soc=35, cfg=cfg).mode == Mode.BATTERY
+
+
+def test_flags_mode_uses_pstryk_flags():
+    s = slots([0.6] * 24, cheap={3}, expensive={19})
+    cfg = PlannerConfig()  # flagi
+    assert make_plan(s, at(3), 50, cfg).mode == Mode.HOLD  # 0.6 vs 0.6*0.9-0.1 -> nieopłacalne
+    cfg = PlannerConfig(min_spread=0, efficiency=100)
+    s = slots([0.3] * 10 + [1.0] * 14, cheap={3}, expensive={19})
+    assert make_plan(s, at(3), 50, cfg).mode == Mode.CHARGE
+    assert make_plan(s, at(19), 50, cfg).mode == Mode.BATTERY
+
+
+def test_relative_mode():
+    cfg = PlannerConfig(threshold_mode=THRESHOLD_RELATIVE, cheap_percent=20,
+                        expensive_percent=20, min_spread=0.1)
+    plan = make_plan(slots(DAY), at(2), 50, cfg)
+    assert plan.cheap_threshold < plan.expensive_threshold
+    assert plan.mode == Mode.CHARGE
+    assert make_plan(slots(DAY), at(18), 50, cfg).mode == Mode.BATTERY
+
+
+def test_no_price_for_now():
+    plan = make_plan(slots([None] * 24), at(5), 50, ABS)
+    assert plan.mode == Mode.HOLD
+    assert plan.current is None
+
+
+def test_unknown_soc_still_works():
+    assert make_plan(slots(DAY), at(2), None, ABS).mode == Mode.CHARGE
+    assert make_plan(slots(DAY), at(18), None, ABS).mode == Mode.BATTERY
+
+
+def test_schedule_covers_horizon():
+    plan = make_plan(slots(DAY), at(12), 50, ABS)
+    assert len(plan.schedule) == 12
+    assert {m for _, m in plan.schedule} >= {Mode.BATTERY}
