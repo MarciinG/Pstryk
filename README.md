@@ -7,8 +7,8 @@ co ma robić domowy magazyn energii:
 |---|---|---|
 | `charge` | prąd **tani** i opłaca się go zmagazynować | dom zasilany z sieci **+ ładowanie magazynu z sieci** |
 | `battery` | prąd **drogi** | dom zasilany **z magazynu** |
-| `hold` | cena pośrednia (domyślnie) | dom z sieci, magazyn czeka na drogie godziny |
-| `auto` | cena pośrednia (jeśli tak ustawisz) | normalna praca falownika (autokonsumpcja) |
+| `hold` | cena pośrednia albo magazyn poniżej minimum | dom z sieci, magazyn czeka na drogie godziny |
+| `auto` | cena pośrednia (jeśli wybierzesz strategię „auto”) | normalna praca falownika (autokonsumpcja) |
 
 Do tego dochodzi blueprint automatyzacji, który przy każdej zmianie trybu wykonuje akcje
 dla Twojego falownika.
@@ -24,6 +24,7 @@ a `blueprints/automation/pstryk_ems` do `config/blueprints/automation/`. Zrestar
 ## Konfiguracja
 
 1. W aplikacji Pstryk wygeneruj klucz API (Konto → Urządzenia i integracje → API).
+   Klucz jest dostępny dla klientów Pstryka z aktywną umową. Bez umowy API odrzuca zapytania.
 2. HA → Ustawienia → Urządzenia i usługi → Dodaj integrację → **Pstryk Energy Manager**
    → wklej klucz.
 3. Kliknij **Konfiguruj** przy integracji i ustaw strategię:
@@ -31,13 +32,31 @@ a `blueprints/automation/pstryk_ems` do `config/blueprints/automation/`. Zrestar
 | Opcja | Znaczenie |
 |---|---|
 | Sposób wyznaczania taniej/drogiej energii | **Flagi Pstryka** (godziny oznaczone przez Pstryka jako tanie/drogie), **stałe progi** w zł/kWh albo **względnie** (X% najtańszych i najdroższych godzin z dziś+jutro) |
-| Czujnik SoC | encja z % naładowania magazynu, np. `sensor.battery_soc`; zalecane |
-| Minimalny SoC | poniżej tej wartości magazyn nie zasila domu |
+| Czujnik SoC | encja z % naładowania magazynu, np. `sensor.battery_soc`. **Bez niego (lub gdy jest niedostępny) magazyn nigdy nie zasila domu** |
+| Minimalny SoC (domyślnie 25%) | przy SoC ≤ tej wartości magazyn **nie zasila domu**, nawet przy najdroższej cenie |
+| Histereza SoC (domyślnie 5%) | po zejściu do minimum rozładowanie wraca dopiero od min + histereza (np. 30%), żeby falownik nie przełączał się co chwilę przy 25↔26% |
 | Docelowy SoC | do ilu % ładować z sieci |
 | Pojemność, moc ładowania | jeśli podasz, integracja wybierze tylko tyle **najtańszych** godzin, ile potrzeba do naładowania (zamiast ładować w każdej taniej godzinie) |
 | Średni pobór domu | jeśli podasz, przy małym zapasie energii magazyn zostanie zużyty w **najdroższych** godzinach drogiego okresu |
 | Sprawność cyklu, minimalny zysk | ładowanie z sieci tylko gdy `cena teraz ≤ średnia cena najbliższego drogiego okresu × sprawność − minimalny zysk` – nie ma sensu ładować za 0,90 zł, żeby oszczędzić 1,00 zł |
-| Godziny pośrednie | `hold` (dom z sieci, magazyn czeka) albo `auto` (normalna praca falownika) |
+| Godziny pośrednie | `smart` (zalecane), `hold` albo `auto`; szczegóły w sekcji niżej |
+
+### Godziny z ceną pośrednią
+
+| Strategia | Co robi | Dla kogo |
+|---|---|---|
+| **smart** (domyślna) | Magazyn zasila dom w godzinach pośrednich **tylko nadwyżką** energii, czyli tym, co zostanie po pokryciu najbliższych drogich godzin. Robi to tylko wtedy, gdy cena jest wyższa niż koszt ponownego naładowania: `cena ≥ cena doładowania / sprawność + minimalny zysk`. Nadwyżkę oddaje najpierw w najdroższych godzinach. | Większość instalacji. Wymaga podania pojemności, średniego poboru i czujnika SoC; bez nich działa jak `hold`. |
+| **hold** | W godzinach pośrednich magazyn zawsze czeka, a dom bierze prąd z sieci. | Bez PV albo z małym magazynem, gdy liczy się tylko arbitraż tanio/drogo. |
+| **auto** | W godzinach pośrednich falownik pracuje normalnie i magazyn może się rozładować przed drogim wieczorem. | Duży magazyn i dużo PV, gdy rzadko brakuje energii. |
+
+Przykład dla magazynu 10 kWh, poboru domu 1 kW i SoC 60%: o 15:00 (0,75 zł) magazyn czeka,
+bo 3,3 kWh zapasu jest potrzebne na wieczór 17–20 (1,10–1,60 zł). Przy SoC 100% oddaje
+nadwyżkę już po południu. O 10:00 (0,70 zł) używa magazynu nawet przy 60%, bo o 12:00
+i tak doładuje go z sieci za 0,45 zł.
+
+> **Uwaga przy PV:** w trybie `hold` niektóre falowniki blokują też ładowanie z paneli.
+> Ustaw akcje w blueprincie tak, żeby blokowały tylko **rozładowanie** (np. min SoC
+> rozładowania = 100%), a nie ładowanie z PV.
 
 ### Jak to liczy
 
@@ -92,7 +111,7 @@ use_blueprint:
         data: { option: "Self use" }
       - action: number.set_value
         target: { entity_id: number.inverter_discharge_min_soc }
-        data: { value: 15 }
+        data: { value: 25 }    # to samo minimum co w integracji
     hold_actions:            # POŚREDNIO: dom z sieci, magazyn czeka
       - action: select.select_option
         target: { entity_id: select.inverter_work_mode }
@@ -136,6 +155,9 @@ pytest
 - Nazwy pól API (`price_gross`, `price_prosumer_gross`, `is_cheap`, `is_expensive`,
   endpoint `meter-data/unified-metrics`) pochodzą z działających integracji
   społeczności; dokumentacja: https://api.pstryk.pl/integrations/swagger/
+- **Zabezpieczenie sprzętowe:** ustaw minimalny SoC rozładowania (25%) także w samym
+  falowniku. Integracja pilnuje progu, ale jeśli HA przestanie działać, falownik zostaje
+  w ostatnim trybie i tylko jego własne ustawienie ochroni magazyn.
 - Integracja tylko **zaleca** tryb. Faktyczne sterowanie robi blueprint/automatyzacja,
   więc zanim zostawisz system bez nadzoru, sprawdź, czy akcje dla falownika robią dokładnie
   to, czego oczekujesz.

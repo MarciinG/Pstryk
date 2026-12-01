@@ -42,20 +42,22 @@
           "cheap_percent": "Share of cheapest hours (relative mode)",
           "expensive_percent": "Share of most expensive hours (relative mode)",
           "soc_entity": "Battery state of charge sensor (SoC %)",
-          "min_soc": "Minimum SoC (reserve)",
+          "min_soc": "Minimum SoC – battery never powers the house below it",
           "max_soc": "Target SoC when charging from grid",
           "capacity_kwh": "Battery capacity (0 = don't calculate)",
           "charge_power_kw": "Grid charging power (0 = don't calculate)",
           "avg_load_kw": "Average house load in expensive hours (0 = don't calculate)",
           "efficiency": "Battery round-trip efficiency",
           "min_spread": "Minimum profit for grid charging",
-          "idle_mode": "Behaviour in mid-price hours"
+          "idle_mode": "Behaviour in mid-price hours",
+          "soc_hysteresis": "SoC hysteresis (discharge resumes at min SoC + this value)"
         },
         "data_description": {
-          "soc_entity": "Optional. Without it the integration can't size charging windows.",
+          "soc_entity": "Recommended. Without a SoC reading the battery is never used to power the house.",
           "capacity_kwh": "With charge power and SoC lets the planner pick only as many cheapest hours as needed.",
           "avg_load_kw": "Keeps energy for the most expensive hours when the battery can't cover the whole period.",
-          "min_spread": "Grid charging only if: price now ≤ expensive price × efficiency − this value."
+          "min_spread": "Grid charging only if: price now ≤ expensive price × efficiency − this value.",
+          "idle_mode": "Smart: in mid-price hours the battery only gives away surplus beyond what expensive hours need, and only when the price beats the recharge cost. Needs capacity, average load and SoC sensor – otherwise behaves like hold."
         }
       }
     },
@@ -75,7 +77,8 @@
     "idle_mode": {
       "options": {
         "hold": "Grid powers house, battery waits for expensive hours",
-        "auto": "Normal inverter operation (self-consumption)"
+        "auto": "Normal inverter operation (self-consumption)",
+        "smart": "Smart: only surplus energy when worth it (recommended)"
       }
     }
   },

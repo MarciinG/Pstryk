@@ -34,6 +34,7 @@ from .const import (
     CONF_MIN_SOC,
     CONF_MIN_SPREAD,
     CONF_SOC_ENTITY,
+    CONF_SOC_HYSTERESIS,
     CONF_THRESHOLD_MODE,
     DEFAULT_OPTIONS,
     DOMAIN,
@@ -42,7 +43,7 @@ from .const import (
     TOMORROW_PRICES_HOUR,
     UPDATE_INTERVAL_MINUTES,
 )
-from .planner import Plan, PlannerConfig, PriceSlot, make_plan
+from .planner import Plan, PlannerConfig, PriceSlot, make_plan, update_discharge_lock
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,6 +80,7 @@ def planner_config(options: dict) -> PlannerConfig:
         cheap_percent=float(opts[CONF_CHEAP_PERCENT]),
         expensive_percent=float(opts[CONF_EXPENSIVE_PERCENT]),
         min_soc=float(opts[CONF_MIN_SOC]),
+        soc_hysteresis=float(opts[CONF_SOC_HYSTERESIS]),
         max_soc=float(opts[CONF_MAX_SOC]),
         capacity_kwh=float(opts[CONF_CAPACITY_KWH]),
         charge_power_kw=float(opts[CONF_CHARGE_POWER_KW]),
@@ -111,6 +113,7 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         self._last_fetch: datetime | None = None
         self._last_attempt: datetime | None = None
         self._blocked_until: datetime | None = None
+        self._discharge_locked = False
 
     # ------------------------------------------------------------------ helpers
     def read_soc(self) -> float | None:
@@ -151,7 +154,8 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
     def _build(self) -> PstrykData:
         now = dt_util.utcnow()
         soc = self.read_soc()
-        plan = make_plan(self._slots, now, soc, self.cfg)
+        self._discharge_locked = update_discharge_lock(self._discharge_locked, soc, self.cfg)
+        plan = make_plan(self._slots, now, soc, self.cfg, self._discharge_locked)
         return PstrykData(
             slots=self._slots,
             plan=plan,

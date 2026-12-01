@@ -42,20 +42,22 @@
           "cheap_percent": "Udział najtańszych godzin (tryb: względny)",
           "expensive_percent": "Udział najdroższych godzin (tryb: względny)",
           "soc_entity": "Czujnik stanu naładowania magazynu (SoC %)",
-          "min_soc": "Minimalny SoC (rezerwa)",
+          "min_soc": "Minimalny SoC – poniżej magazyn nie zasila domu",
           "max_soc": "Docelowy SoC przy ładowaniu z sieci",
           "capacity_kwh": "Pojemność magazynu (0 = nie licz)",
           "charge_power_kw": "Moc ładowania z sieci (0 = nie licz)",
           "avg_load_kw": "Średni pobór domu w drogich godzinach (0 = nie licz)",
           "efficiency": "Sprawność cyklu magazynu",
           "min_spread": "Minimalny zysk z ładowania z sieci",
-          "idle_mode": "Co robić w godzinach o cenie pośredniej"
+          "idle_mode": "Co robić w godzinach o cenie pośredniej",
+          "soc_hysteresis": "Histereza SoC (wznowienie rozładowania od min. SoC + ta wartość)"
         },
         "data_description": {
-          "soc_entity": "Opcjonalny. Bez niego integracja nie zna stanu magazynu i nie liczy, ile godzin ładowania potrzeba.",
+          "soc_entity": "Zalecany. Bez odczytu SoC integracja nie pozwoli zasilać domu z magazynu.",
           "capacity_kwh": "Razem z mocą ładowania i SoC pozwala wybrać tylko tyle najtańszych godzin, ile potrzeba do naładowania.",
           "avg_load_kw": "Pozwala zachować energię na najdroższe godziny, gdy magazyn nie wystarczy na cały drogi okres.",
-          "min_spread": "Ładowanie z sieci tylko gdy: cena teraz ≤ cena drogich godzin × sprawność − ta wartość."
+          "min_spread": "Ładowanie z sieci tylko gdy: cena teraz ≤ cena drogich godzin × sprawność − ta wartość.",
+          "idle_mode": "Inteligentnie: magazyn w godzinach pośrednich oddaje tylko nadwyżkę ponad zapas na drogie godziny i tylko gdy cena przewyższa koszt ponownego naładowania. Wymaga pojemności, średniego poboru i czujnika SoC – bez nich działa jak „czekaj”."
         }
       }
     },
@@ -75,7 +77,8 @@
     "idle_mode": {
       "options": {
         "hold": "Dom z sieci, magazyn czeka na drogie godziny",
-        "auto": "Normalna praca falownika (autokonsumpcja)"
+        "auto": "Normalna praca falownika (autokonsumpcja)",
+        "smart": "Inteligentnie: tylko nadwyżka energii, gdy się opłaca (zalecane)"
       }
     }
   },

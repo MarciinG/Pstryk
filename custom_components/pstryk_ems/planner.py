@@ -7,6 +7,13 @@ Tryby pracy:
     battery – drogo: dom zasilany z magazynu (rozładowanie)
     hold    – pośrednio: dom z sieci, magazyn nie jest rozładowywany (czeka na drogie godziny)
     auto    – pośrednio: normalna praca falownika (autokonsumpcja)
+
+Strategia dla godzin pośrednich (idle_mode):
+    hold  – magazyn w godzinach pośrednich zawsze czeka
+    auto  – w godzinach pośrednich falownik pracuje normalnie
+    smart – magazyn zasila dom także w godzinach pośrednich, ale tylko nadwyżką energii,
+            która nie będzie potrzebna w drogich godzinach przed kolejnym tanim ładowaniem,
+            i tylko gdy cena jest wyższa niż koszt ponownego naładowania (z uwzględnieniem strat)
 """
 
 from __future__ import annotations
@@ -18,7 +25,7 @@ import math
 
 from .const import (
     IDLE_AUTO,
-    IDLE_HOLD,
+    IDLE_SMART,
     THRESHOLD_ABSOLUTE,
     THRESHOLD_FLAGS,
     THRESHOLD_RELATIVE,
@@ -64,14 +71,15 @@ class PlannerConfig:
     expensive_price: float = 1.00
     cheap_percent: float = 25
     expensive_percent: float = 25
-    min_soc: float = 15
+    min_soc: float = 25  # poniżej tego poziomu magazyn NIGDY nie zasila domu
+    soc_hysteresis: float = 5  # po zejściu do min_soc wznawiamy dopiero od min_soc + histereza
     max_soc: float = 100
     capacity_kwh: float = 0.0  # 0 = nieznana -> ładujemy we wszystkich tanich godzinach
     charge_power_kw: float = 0.0
     avg_load_kw: float = 0.0  # 0 = nieznane -> rozładowujemy we wszystkich drogich godzinach
     efficiency: float = 90  # sprawność cyklu ładowanie+rozładowanie w %
     min_spread: float = 0.10  # minimalny zysk PLN/kWh, żeby opłacało się ładować z sieci
-    idle_mode: str = IDLE_HOLD
+    idle_mode: str = IDLE_SMART
 
 
 @dataclass
@@ -160,13 +168,30 @@ def _pick_by_energy(
     return picked
 
 
+def update_discharge_lock(locked: bool, soc: float | None, cfg: PlannerConfig) -> bool:
+    """Histereza minimalnego SoC.
+
+    Po zejściu do min_soc blokujemy rozładowanie, dopóki SoC nie wzrośnie
+    do min_soc + soc_hysteresis (np. z PV), żeby falownik nie przełączał się co chwilę.
+    """
+    if soc is None:
+        return locked
+    if soc <= cfg.min_soc:
+        return True
+    if soc >= cfg.min_soc + cfg.soc_hysteresis:
+        return False
+    return locked
+
+
 def make_plan(
     slots: list[PriceSlot],
     now: datetime,
     soc: float | None,
     cfg: PlannerConfig,
+    discharge_locked: bool = False,
 ) -> Plan:
     """Wyznacza tryb pracy magazynu dla bieżącej chwili oraz harmonogram na przyszłość."""
+    smart = cfg.idle_mode == IDLE_SMART
     idle = Mode.AUTO if cfg.idle_mode == IDLE_AUTO else Mode.HOLD
     known = sorted((s for s in slots if s.buy is not None), key=lambda s: s.start)
     cheap_th, exp_th = thresholds(known, cfg)
@@ -189,23 +214,13 @@ def make_plan(
     def is_exp(s: PriceSlot) -> bool:
         return labels[s.start][1]
 
-    # ---------- Rozładowanie: bieżący ciągły blok drogich godzin ----------
-    discharge_slots: list[PriceSlot] = []
-    first_exp_idx = next((i for i, s in enumerate(horizon) if is_exp(s)), None)
-    if first_exp_idx is not None:
-        block: list[PriceSlot] = []
-        for s in horizon[first_exp_idx:]:
-            if is_cheap(s):
-                break
-            if is_exp(s):
-                block.append(s)
-        hours_avail = None
-        if cfg.capacity_kwh > 0 and cfg.avg_load_kw > 0 and soc is not None:
-            usable = max(0.0, soc - cfg.min_soc) / 100 * cfg.capacity_kwh
-            hours_avail = usable * (cfg.efficiency / 100) ** 0.5 / cfg.avg_load_kw
-        discharge_slots = _pick_by_energy(block, hours_avail, cheapest_first=False)
+    eff = cfg.efficiency / 100
+    sized = cfg.capacity_kwh > 0 and soc is not None
 
     # ---------- Ładowanie: tanie godziny przed najbliższym drogim blokiem ----------
+    first_exp_idx = next((i for i, s in enumerate(horizon) if is_exp(s)), None)
+    target: float | None = None
+    window = horizon
     if first_exp_idx is not None:
         window = horizon[:first_exp_idx]
         # Cena, której unikamy dzięki magazynowi – średnia z najbliższego drogiego bloku
@@ -215,47 +230,94 @@ def make_plan(
                 break
             next_block.append(s)
         target = sum(s.buy for s in next_block) / len(next_block)
-    else:
-        window = horizon
-        target = None
 
     candidates = [s for s in window if is_cheap(s)]
     if target is not None:
-        eff = cfg.efficiency / 100
-        candidates = [
-            s for s in candidates if s.buy <= target * eff - cfg.min_spread
-        ]
+        candidates = [s for s in candidates if s.buy <= target * eff - cfg.min_spread]
     hours_needed = None
-    if cfg.capacity_kwh > 0 and cfg.charge_power_kw > 0 and soc is not None:
+    if sized and cfg.charge_power_kw > 0:
         missing = max(0.0, cfg.max_soc - soc) / 100 * cfg.capacity_kwh
         hours_needed = missing / cfg.charge_power_kw
     charge_slots = _pick_by_energy(candidates, hours_needed, cheapest_first=True)
 
+    # ---------- Rozładowanie ----------
+    can_discharge = soc is not None and soc > cfg.min_soc and not discharge_locked
+    hours_avail: float | None = None
+    if soc is None:
+        hours_avail = 0.0  # bez odczytu SoC nie planujemy rozładowania
+    elif sized and cfg.avg_load_kw > 0:
+        usable = max(0.0, soc - cfg.min_soc) / 100 * cfg.capacity_kwh
+        hours_avail = usable * eff**0.5 / cfg.avg_load_kw
+
+    future_charges = sorted(
+        (s for s in charge_slots if s.start > current.start), key=lambda s: s.start
+    )
+    if smart:
+        # Okno do najbliższego ładowania z sieci – w nim rozdysponowujemy energię
+        end = future_charges[0].start if future_charges else None
+        window_d = [s for s in horizon if end is None or s.start < end]
+        if future_charges:
+            recharge = future_charges[0].buy
+        else:
+            later = [s.buy for s in horizon if s.start > current.start]
+            recharge = min(later) if later else None
+        min_worth = None if recharge is None else recharge / eff + cfg.min_spread
+        d_candidates = [
+            s
+            for s in window_d
+            if is_exp(s)
+            or (
+                hours_avail is not None  # bez znajomości zapasu nie ruszamy go w pośrednich
+                and min_worth is not None
+                and not is_cheap(s)
+                and s.buy >= min_worth
+            )
+        ]
+    else:
+        d_candidates = []
+        if first_exp_idx is not None:
+            for s in horizon[first_exp_idx:]:
+                if is_cheap(s):
+                    break
+                if is_exp(s):
+                    d_candidates.append(s)
+    discharge_slots = _pick_by_energy(d_candidates, hours_avail, cheapest_first=False)
+
     # ---------- Decyzja dla bieżącej chwili ----------
     soc_txt = f" (SoC {soc:.0f}%)" if soc is not None else ""
-    if is_exp(current):
-        if soc is not None and soc <= cfg.min_soc:
-            mode, reason = Mode.HOLD, f"Drogo, ale magazyn rozładowany{soc_txt}"
-        elif current in discharge_slots:
-            mode, reason = Mode.BATTERY, f"Drogo: {current.buy:.2f} {_unit()}{soc_txt}"
+    if current in discharge_slots and can_discharge:
+        mode = Mode.BATTERY
+        if is_exp(current):
+            reason = f"Drogo: {current.buy:.2f} {_unit()}{soc_txt}"
         else:
-            mode, reason = (
-                Mode.HOLD,
-                "Drogo, ale energię z magazynu lepiej zużyć w droższych godzinach",
+            reason = (
+                f"Cena pośrednia {current.buy:.2f} {_unit()}, nadwyżka energii "
+                f"w magazynie nie będzie potrzebna przed kolejnym ładowaniem{soc_txt}"
             )
+    elif is_exp(current):
+        mode = Mode.HOLD
+        if soc is None:
+            reason = "Drogo, ale brak odczytu SoC – magazyn nie jest używany"
+        elif soc <= cfg.min_soc or discharge_locked:
+            limit = cfg.min_soc + (cfg.soc_hysteresis if soc > cfg.min_soc else 0)
+            reason = f"Drogo, ale magazyn poniżej {limit:.0f}%{soc_txt}"
+        else:
+            reason = "Drogo, ale energię z magazynu lepiej zużyć w droższych godzinach"
     elif current in charge_slots:
         if soc is not None and soc >= cfg.max_soc:
             mode, reason = idle, f"Tanio, ale magazyn pełny{soc_txt}"
         else:
             mode, reason = Mode.CHARGE, f"Tanio: {current.buy:.2f} {_unit()}{soc_txt}"
     elif is_cheap(current):
-        if target is not None and current.buy > target * cfg.efficiency / 100 - cfg.min_spread:
+        if target is not None and current.buy > target * eff - cfg.min_spread:
             reason = "Tanio, ale różnica cen zbyt mała, by opłacało się ładować"
         elif soc is not None and soc >= cfg.max_soc:
             reason = f"Tanio, ale magazyn pełny{soc_txt}"
         else:
             reason = "Tanio, ale później będą tańsze godziny na ładowanie"
         mode = idle
+    elif smart:
+        mode, reason = idle, "Cena pośrednia – energia zostaje na droższe godziny"
     else:
         mode, reason = idle, "Cena pośrednia"
 
@@ -279,9 +341,9 @@ def make_plan(
         cheap_threshold=cheap_th,
         expensive_threshold=exp_th,
         target_price=target,
-        charge_slots=[s for s in charge_slots if s.start > current.start or s is current],
+        charge_slots=charge_slots,
         discharge_slots=[
-            s for s in discharge_slots if s.start > current.start or s is current
+            s for s in discharge_slots if s is not current or mode == Mode.BATTERY
         ],
         schedule=schedule,
     )

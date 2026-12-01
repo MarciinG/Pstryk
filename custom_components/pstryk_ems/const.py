@@ -21,6 +21,7 @@ CONF_EXPENSIVE_PERCENT = "expensive_percent"
 CONF_SOC_ENTITY = "soc_entity"
 CONF_MIN_SOC = "min_soc"
 CONF_MAX_SOC = "max_soc"
+CONF_SOC_HYSTERESIS = "soc_hysteresis"
 CONF_CAPACITY_KWH = "capacity_kwh"
 CONF_CHARGE_POWER_KW = "charge_power_kw"
 CONF_AVG_LOAD_KW = "avg_load_kw"
@@ -36,6 +37,7 @@ THRESHOLD_RELATIVE = "relative"  # X% najtańszych / najdroższych godzin
 # Zachowanie w godzinach "pośrednich" (ani tanio, ani drogo)
 IDLE_HOLD = "hold"  # dom z sieci, magazyn czeka na drogie godziny
 IDLE_AUTO = "auto"  # normalna praca falownika (autokonsumpcja)
+IDLE_SMART = "smart"  # magazyn w pośrednich tylko nadwyżką energii, gdy się opłaca
 
 DEFAULT_OPTIONS: dict = {
     CONF_THRESHOLD_MODE: THRESHOLD_FLAGS,
@@ -44,14 +46,15 @@ DEFAULT_OPTIONS: dict = {
     CONF_CHEAP_PERCENT: 25,
     CONF_EXPENSIVE_PERCENT: 25,
     CONF_SOC_ENTITY: None,
-    CONF_MIN_SOC: 15,
+    CONF_MIN_SOC: 25,
+    CONF_SOC_HYSTERESIS: 5,
     CONF_MAX_SOC: 100,
     CONF_CAPACITY_KWH: 0.0,
     CONF_CHARGE_POWER_KW: 0.0,
     CONF_AVG_LOAD_KW: 0.0,
     CONF_EFFICIENCY: 90,
     CONF_MIN_SPREAD: 0.10,
-    CONF_IDLE_MODE: IDLE_HOLD,
+    CONF_IDLE_MODE: IDLE_SMART,
 }
 
 # Jak często koordynator "budzi się" (przeliczenie planu, ewentualne pobranie cen)

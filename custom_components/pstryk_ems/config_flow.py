@@ -35,11 +35,13 @@ from .const import (
     CONF_MIN_SOC,
     CONF_MIN_SPREAD,
     CONF_SOC_ENTITY,
+    CONF_SOC_HYSTERESIS,
     CONF_THRESHOLD_MODE,
     DEFAULT_OPTIONS,
     DOMAIN,
     IDLE_AUTO,
     IDLE_HOLD,
+    IDLE_SMART,
     THRESHOLD_ABSOLUTE,
     THRESHOLD_FLAGS,
     THRESHOLD_RELATIVE,
@@ -101,6 +103,7 @@ def _options_schema(opts: Mapping[str, Any]) -> vol.Schema:
             vol.Required(CONF_EXPENSIVE_PERCENT, default=o[CONF_EXPENSIVE_PERCENT]): _number(0, 100, 1, "%"),
             soc_key: sel.EntitySelector(sel.EntitySelectorConfig(domain="sensor")),
             vol.Required(CONF_MIN_SOC, default=o[CONF_MIN_SOC]): _number(0, 100, 1, "%"),
+            vol.Required(CONF_SOC_HYSTERESIS, default=o[CONF_SOC_HYSTERESIS]): _number(0, 30, 1, "%"),
             vol.Required(CONF_MAX_SOC, default=o[CONF_MAX_SOC]): _number(0, 100, 1, "%"),
             vol.Required(CONF_CAPACITY_KWH, default=o[CONF_CAPACITY_KWH]): _number(0, 500, 0.1, "kWh"),
             vol.Required(CONF_CHARGE_POWER_KW, default=o[CONF_CHARGE_POWER_KW]): _number(0, 100, 0.1, "kW"),
@@ -109,7 +112,7 @@ def _options_schema(opts: Mapping[str, Any]) -> vol.Schema:
             vol.Required(CONF_MIN_SPREAD, default=o[CONF_MIN_SPREAD]): _number(0, 5, 0.01, "PLN/kWh"),
             vol.Required(CONF_IDLE_MODE, default=o[CONF_IDLE_MODE]): sel.SelectSelector(
                 sel.SelectSelectorConfig(
-                    options=[IDLE_HOLD, IDLE_AUTO],
+                    options=[IDLE_SMART, IDLE_HOLD, IDLE_AUTO],
                     translation_key=CONF_IDLE_MODE,
                     mode=sel.SelectSelectorMode.LIST,
                 )

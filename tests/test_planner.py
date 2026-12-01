@@ -2,10 +2,16 @@
 
 from custom_components.pstryk_ems.const import (
     IDLE_AUTO,
+    IDLE_HOLD,
     THRESHOLD_ABSOLUTE,
     THRESHOLD_RELATIVE,
 )
-from custom_components.pstryk_ems.planner import Mode, PlannerConfig, make_plan
+from custom_components.pstryk_ems.planner import (
+    Mode,
+    PlannerConfig,
+    make_plan,
+    update_discharge_lock,
+)
 
 from .helpers import at, slots
 
@@ -15,7 +21,8 @@ DAY = [0.40, 0.35, 0.30, 0.32, 0.38, 0.55, 0.90, 1.20, 1.10, 0.70,
        1.10, 0.80, 0.60, 0.45]
 
 ABS = PlannerConfig(threshold_mode=THRESHOLD_ABSOLUTE, cheap_price=0.5,
-                    expensive_price=1.0, min_spread=0.1, efficiency=90)
+                    expensive_price=1.0, min_spread=0.1, efficiency=90,
+                    idle_mode=IDLE_HOLD)
 
 
 def test_cheap_hour_charges():
@@ -32,7 +39,7 @@ def test_expensive_hour_uses_battery():
 def test_expensive_but_battery_empty_holds():
     plan = make_plan(slots(DAY), at(18), soc=10, cfg=ABS)
     assert plan.mode == Mode.HOLD
-    assert "rozładowany" in plan.reason
+    assert "poniżej 25%" in plan.reason
 
 
 def test_mid_price_follows_idle_mode():
@@ -66,7 +73,7 @@ def test_small_spread_blocks_charging():
 
 
 def test_discharge_saved_for_most_expensive_hours():
-    # 10 kWh, SoC 35%, min 15% -> 2 kWh ~1.9 kWh netto, dom 2 kW -> < 1 h:
+    # 10 kWh, SoC 35%, min 25% -> 1 kWh netto ~0.95 kWh, dom 2 kW -> < 1 h:
     # magazyn powinien poczekać na 18:00 (1.60 zł)
     cfg = PlannerConfig(**{**ABS.__dict__, "capacity_kwh": 10, "avg_load_kw": 2})
     plan = make_plan(slots(DAY), at(17), soc=35, cfg=cfg)
@@ -100,12 +107,71 @@ def test_no_price_for_now():
     assert plan.current is None
 
 
-def test_unknown_soc_still_works():
+def test_unknown_soc_never_uses_battery():
     assert make_plan(slots(DAY), at(2), None, ABS).mode == Mode.CHARGE
-    assert make_plan(slots(DAY), at(18), None, ABS).mode == Mode.BATTERY
+    plan = make_plan(slots(DAY), at(18), None, ABS)
+    assert plan.mode == Mode.HOLD
+    assert "brak odczytu SoC" in plan.reason
+
+
+def test_min_soc_25_blocks_discharge():
+    cfg = PlannerConfig(**{**ABS.__dict__, "min_soc": 25})
+    assert make_plan(slots(DAY), at(18), 26, cfg).mode == Mode.BATTERY
+    plan = make_plan(slots(DAY), at(18), 25, cfg)
+    assert plan.mode == Mode.HOLD and "poniżej 25%" in plan.reason
+    assert make_plan(slots(DAY), at(18), 12, cfg).mode == Mode.HOLD
+
+
+def test_soc_hysteresis():
+    cfg = PlannerConfig(min_soc=25, soc_hysteresis=5)
+    locked = False
+    seq = [(40, False), (25, True), (27, True), (29, True), (30, False), (28, False)]
+    for soc, expected in seq:
+        locked = update_discharge_lock(locked, soc, cfg)
+        assert locked is expected, soc
+    acfg = PlannerConfig(**{**ABS.__dict__, "min_soc": 25, "soc_hysteresis": 5})
+    plan = make_plan(slots(DAY), at(18), 27, acfg, discharge_locked=True)
+    assert plan.mode == Mode.HOLD and "poniżej 30%" in plan.reason
+
+
+SMART = PlannerConfig(**{**ABS.__dict__, "idle_mode": "smart", "capacity_kwh": 10,
+                         "charge_power_kw": 5, "min_soc": 25})
+
+
+def test_smart_mid_price_uses_only_surplus():
+    full = PlannerConfig(**{**SMART.__dict__, "avg_load_kw": 0.5})
+    plan = make_plan(slots(DAY), at(10), 100, full)
+    assert plan.mode == Mode.BATTERY and "nadwyżka" in plan.reason
+    # Mniej energii -> zostaje wyłącznie na drogi wieczór
+    small = PlannerConfig(**{**SMART.__dict__, "avg_load_kw": 1})
+    plan = make_plan(slots(DAY), at(15), 60, small)
+    assert plan.mode == Mode.HOLD
+    assert sorted(s.start.hour for s in plan.discharge_slots) == [17, 18, 19, 20]
+
+
+def test_smart_not_worth_below_recharge_cost():
+    # Pośrednia cena 0.55 < 0.45/0.9 + 0.1 = 0.60 -> nie opłaca się rozładowywać
+    prices = [0.45] * 6 + [0.55] * 6 + [1.5] * 4 + [0.45] * 8
+    cfg = PlannerConfig(**{**SMART.__dict__, "avg_load_kw": 0.2})
+    plan = make_plan(slots(prices), at(8), 100, cfg)
+    assert plan.mode == Mode.HOLD
+
+
+def test_smart_without_sizing_falls_back_to_hold():
+    cfg = PlannerConfig(**{**ABS.__dict__, "idle_mode": "smart"})
+    assert make_plan(slots(DAY), at(10), 100, cfg).mode == Mode.HOLD
+    assert make_plan(slots(DAY), at(18), 100, cfg).mode == Mode.BATTERY
 
 
 def test_schedule_covers_horizon():
     plan = make_plan(slots(DAY), at(12), 50, ABS)
     assert len(plan.schedule) == 12
     assert {m for _, m in plan.schedule} >= {Mode.BATTERY}
+
+
+def test_smart_uses_battery_when_cheap_recharge_follows():
+    # 10:00 za 0.70 zł, a o 12:00 tanie doładowanie za 0.45 zł -> opłaca się
+    small = PlannerConfig(**{**SMART.__dict__, "avg_load_kw": 1})
+    plan = make_plan(slots(DAY), at(10), 60, small)
+    assert plan.mode == Mode.BATTERY
+    assert [s.start.hour for s in plan.charge_slots] == [12]
