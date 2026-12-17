@@ -1,0 +1,102 @@
+blueprint:
+  name: Pstryk – ciepła woda (CWU) z nadwyżki i tanich godzin
+  description: >
+    Podnosi temperaturę zasobnika CWU, gdy jest nadwyżka z paneli albo prąd jest tani,
+    i obniża ją w drogich godzinach. Zasobnik działa jak dodatkowy, darmowy magazyn ciepła.
+
+
+    • Nadwyżka PV lub tania godzina → temperatura „boost” (np. 55°C)
+
+    • Droga godzina → temperatura „eko” (np. 40°C – woda nie wystygnie przez wieczór)
+
+    • W pozostałych godzinach → temperatura normalna
+  domain: automation
+  input:
+    water_heater:
+      name: Podgrzewacz CWU
+      selector:
+        entity:
+          filter:
+            - domain: water_heater
+    surplus_sensor:
+      name: Nadwyżka PV
+      default: binary_sensor.pstryk_pv_surplus
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+    cheap_sensor:
+      name: Tania godzina
+      description: Np. tania energia albo tańsza strefa dystrybucji (G12w).
+      default: binary_sensor.pstryk_cheap_now
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+    expensive_sensor:
+      name: Droga godzina
+      default: binary_sensor.pstryk_expensive_now
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+    boost_temp:
+      name: Temperatura przy nadwyżce / tanim prądzie
+      default: 55
+      selector:
+        number: { min: 35, max: 75, unit_of_measurement: "°C" }
+    normal_temp:
+      name: Temperatura normalna
+      default: 47
+      selector:
+        number: { min: 30, max: 65, unit_of_measurement: "°C" }
+    eco_temp:
+      name: Temperatura w drogich godzinach
+      default: 40
+      selector:
+        number: { min: 30, max: 60, unit_of_measurement: "°C" }
+
+mode: restart
+
+triggers:
+  - trigger: state
+    entity_id:
+      - !input surplus_sensor
+      - !input cheap_sensor
+      - !input expensive_sensor
+  - trigger: homeassistant
+    event: start
+
+actions:
+  - choose:
+      - conditions:
+          - condition: or
+            conditions:
+              - condition: state
+                entity_id: !input surplus_sensor
+                state: "on"
+              - condition: state
+                entity_id: !input cheap_sensor
+                state: "on"
+        sequence:
+          - action: water_heater.set_temperature
+            target:
+              entity_id: !input water_heater
+            data:
+              temperature: !input boost_temp
+      - conditions:
+          - condition: state
+            entity_id: !input expensive_sensor
+            state: "on"
+        sequence:
+          - action: water_heater.set_temperature
+            target:
+              entity_id: !input water_heater
+            data:
+              temperature: !input eco_temp
+    default:
+      - action: water_heater.set_temperature
+        target:
+          entity_id: !input water_heater
+        data:
+          temperature: !input normal_temp

@@ -5,7 +5,7 @@ from __future__ import annotations
 import calendar
 import logging
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -17,6 +17,7 @@ from homeassistant.helpers.event import (
     async_track_time_change,
 )
 from homeassistant.helpers.storage import Store
+from homeassistant.loader import async_get_integration
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -31,6 +32,26 @@ from .const import (
     CONF_CHEAP_PERCENT,
     CONF_CHEAP_PRICE,
     CONF_CYCLE_COST,
+    CONF_DEPOSIT_COVERS,
+    CONF_DEPOSIT_MARGIN,
+    CONF_DISCHARGE_POWER_KW,
+    CONF_DIST_BASE,
+    CONF_DIST_OFF,
+    CONF_DIST_PEAK,
+    CONF_DIST_TARIFF,
+    CONF_HP_KW_PER_DEG,
+    CONF_LOAD_HISTORY_DAYS,
+    CONF_OUTDOOR_TEMP_ENTITY,
+    CONF_PRICE_SOURCE,
+    CONF_PSE_ADDER,
+    CONF_PSE_FALLBACK,
+    CONF_PSE_SELL_FACTOR,
+    CONF_PV_CORRECTION,
+    CONF_PV_FORECAST_ENERGY,
+    CONF_SETTLEMENT,
+    CONF_VAT,
+    CONF_WEATHER_ENTITY,
+    CONF_WINTER_MIN_SOC,
     CONF_EFFICIENCY,
     CONF_EXPENSIVE_PERCENT,
     CONF_EXPENSIVE_PRICE,
@@ -64,16 +85,25 @@ from .const import (
     CONF_SURPLUS_ON_SOC,
     CONF_THRESHOLD_MODE,
     CONF_WINDOW_HOURS,
+    DEFAULT_LOAD_KW,
     DEFAULT_OPTIONS,
+    DEPOSIT_MONTHS,
     DOMAIN,
+    FORECAST_INTERVAL_MINUTES,
+    LOAD_PROFILE_INTERVAL_HOURS,
     MAX_DATA_AGE_HOURS,
     MIN_FETCH_INTERVAL_MINUTES,
     OUTAGE_VOLTAGE,
     OVERRIDE_PLAN,
+    SETTLEMENT_PSTRYK,
+    SOURCE_PSE,
+    SOURCE_PSTRYK,
+    THRESHOLD_ENERGY,
     STORAGE_VERSION,
     TOMORROW_PRICES_HOUR,
     UPDATE_INTERVAL_MINUTES,
     USAGE_INTERVAL_MINUTES,
+    WINTER_MONTHS,
     YEAR_INTERVAL_HOURS,
 )
 from .energy import (
@@ -86,7 +116,15 @@ from .energy import (
     to_amps,
     update_surplus,
 )
+from .forecast import (
+    LoadProfile,
+    build_profile,
+    merge_wh_hours,
+    parse_correction,
+    spread_daily,
+)
 from .planner import (
+    EnergyContext,
     Mode,
     Plan,
     PlannerConfig,
@@ -100,6 +138,9 @@ from .planner import (
     update_pv_flag,
     update_pv_sufficient,
 )
+from .pse import PseError, async_fetch_rce, build_slots
+from .settlement import DepositStatus, cash_prices, deposit_status
+from .tariff import Tariff, apply_tariff, is_offpeak
 from .usage import DayUsage, UsageSummary, YearSummary, summarize, summarize_year
 
 _LOGGER = logging.getLogger(__name__)
@@ -131,6 +172,14 @@ class PstrykData:
     effective_min_soc: float = 25
     savings: Savings | None = None
     mode_since: datetime | None = None
+    deposit: DepositStatus | None = None
+    reserve: float | None = None  # rezerwa ustawiona usługą set_reserve
+    reserve_until: datetime | None = None
+    winter_reserve: bool = False
+    offpeak: bool = False  # tańsza strefa dystrybucji (G12/G12w)
+    price_source: str = SOURCE_PSTRYK  # skąd pochodzi bieżąca cena
+    load_profile: LoadProfile | None = None
+    pv_forecast_kwh: dict = field(default_factory=dict)
     extra: dict = field(default_factory=dict)
 
     def slots_for_day(self, day_offset: int) -> list[PriceSlot]:
@@ -168,6 +217,19 @@ def planner_config(options: dict) -> PlannerConfig:
         pv_sufficient_margin_kw=float(opts[CONF_PV_SUFFICIENT_MARGIN]),
         export_allowed=bool(opts[CONF_EXPORT_ALLOWED]),
         cycle_cost=float(opts[CONF_CYCLE_COST]),
+        discharge_power_kw=float(opts[CONF_DISCHARGE_POWER_KW]),
+    )
+
+
+def tariff_config(options: dict) -> Tariff:
+    """Taryfa dystrybucyjna z opcji wpisu."""
+    opts = {**DEFAULT_OPTIONS, **options}
+    return Tariff(
+        kind=opts[CONF_DIST_TARIFF],
+        peak=float(opts[CONF_DIST_PEAK]),
+        off=float(opts[CONF_DIST_OFF]),
+        base=float(opts[CONF_DIST_BASE]),
+        vat=float(opts[CONF_VAT]),
     )
 
 
@@ -184,9 +246,35 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             name=DOMAIN,
             update_interval=timedelta(minutes=UPDATE_INTERVAL_MINUTES),
         )
-        self.api = PstrykApi(async_get_clientsession(hass), entry.data[CONF_API_KEY])
+        self.session = async_get_clientsession(hass)
+        self.price_source: str = entry.data.get(CONF_PRICE_SOURCE, SOURCE_PSTRYK)
+        self.api = PstrykApi(self.session, entry.data.get(CONF_API_KEY) or "")
+        self.has_api = self.price_source == SOURCE_PSTRYK and bool(entry.data.get(CONF_API_KEY))
         self.cfg = planner_config(dict(entry.options))
+        self.tariff = tariff_config(dict(entry.options))
         opts = {**DEFAULT_OPTIONS, **entry.options}
+        self.pse_adder = float(opts[CONF_PSE_ADDER])
+        self.pse_sell_factor = float(opts[CONF_PSE_SELL_FACTOR])
+        self.pse_fallback = bool(opts[CONF_PSE_FALLBACK])
+        self.settlement: str = opts[CONF_SETTLEMENT]
+        self.deposit_mode: str = opts[CONF_DEPOSIT_COVERS]
+        self.deposit_margin = float(opts[CONF_DEPOSIT_MARGIN])
+        self.weather_entity: str | None = opts.get(CONF_WEATHER_ENTITY)
+        self.outdoor_temp_entity: str | None = opts.get(CONF_OUTDOOR_TEMP_ENTITY)
+        self.hp_kw_per_deg = float(opts[CONF_HP_KW_PER_DEG])
+        self.load_history_days = int(opts[CONF_LOAD_HISTORY_DAYS])
+        self.pv_forecast_energy = bool(opts[CONF_PV_FORECAST_ENERGY])
+        self.pv_correction = parse_correction(opts[CONF_PV_CORRECTION])
+        self.winter_min_soc = float(opts[CONF_WINTER_MIN_SOC])
+        self._profile: LoadProfile | None = None
+        self._profile_at: datetime | None = None
+        self._temps: dict[datetime, float] = {}
+        self._pv_hourly: dict[datetime, float] = {}
+        self._forecast_at: datetime | None = None
+        self.reserve: float | None = None
+        self.reserve_until: datetime | None = None
+        self.reserve_charge = False  # doładuj z sieci do rezerwy (bezpieczeństwo > ekonomia)
+        self._last_pse_attempt: datetime | None = None
         self.soc_entity: str | None = opts.get(CONF_SOC_ENTITY)
         self.pv_power_entity: str | None = opts.get(CONF_PV_POWER_ENTITY)
         self.pv_today_entity: str | None = opts.get(CONF_PV_FORECAST_TODAY_ENTITY)
@@ -252,6 +340,12 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             self._last_year_fetch = _dt(data.get("last_year_fetch"))
             if data.get("savings"):
                 self.savings = Savings.from_dict(data["savings"])
+            if reserve := data.get("reserve"):
+                self.reserve = float(reserve["value"])
+                self.reserve_until = _dt(reserve.get("until"))
+                self.reserve_charge = bool(reserve.get("charge"))
+            if self.price_source == SOURCE_PSE:
+                self._last_fetch = None  # ceny PSE zależą od ustawień taryfy – liczymy na nowo
             now = dt_util.utcnow()
             for ts in data.get("requests", []):
                 moment = _dt(ts)
@@ -281,6 +375,15 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             "savings": self.savings.as_dict(),
             "last_year_fetch": (
                 self._last_year_fetch.isoformat() if self._last_year_fetch else None
+            ),
+            "reserve": (
+                {
+                    "value": self.reserve,
+                    "until": self.reserve_until.isoformat() if self.reserve_until else None,
+                    "charge": self.reserve_charge,
+                }
+                if self.reserve is not None
+                else None
             ),
         }
 
@@ -396,9 +499,10 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             minutes=MIN_FETCH_INTERVAL_MINUTES
         ):
             return False
-        if not self._slots or self._last_fetch is None:
+        own = [s for s in self._slots if s.source == self.price_source]
+        if not own or self._last_fetch is None:
             return True
-        if not any(s.contains(now) and s.buy is not None for s in self._slots):
+        if not any(s.contains(now) and s.buy is not None for s in own):
             return True
         if now - self._last_fetch > timedelta(hours=MAX_DATA_AGE_HOURS):
             return True
@@ -407,23 +511,184 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             tomorrow = local.date() + timedelta(days=1)
             has_tomorrow = any(
                 dt_util.as_local(s.start).date() == tomorrow and s.buy is not None
-                for s in self._slots
+                for s in own
             )
             return not has_tomorrow
         return False
 
+    # ------------------------------------------------------------- planowanie
+    def _effective_cfg(self, now: datetime) -> tuple[PlannerConfig, bool, bool]:
+        """Konfiguracja z podniesioną rezerwą (burza, zima, usługa set_reserve)."""
+        cfg = self.cfg
+        reserve = cfg.min_soc
+        storm = self.storm_active()
+        if storm:
+            reserve = max(reserve, self.storm_reserve)
+        winter = (
+            self.winter_min_soc > cfg.min_soc
+            and dt_util.as_local(now).month in WINTER_MONTHS
+        )
+        if winter:
+            reserve = max(reserve, self.winter_min_soc)
+        if self.reserve is not None:
+            if self.reserve_until is not None and now >= self.reserve_until:
+                self.reserve = None
+                self.reserve_until = None
+                self.reserve_charge = False
+                self._save()
+            else:
+                reserve = max(reserve, self.reserve)
+        reserve = min(reserve, cfg.max_soc - 1)
+        if reserve != cfg.min_soc:
+            cfg = replace(cfg, min_soc=reserve)
+        return cfg, storm, winter
+
+    def _current_month(self, usage: UsageSummary | None) -> DayUsage | None:
+        if usage is None:
+            return None
+        today = dt_util.now().date()
+        return DayUsage(
+            day=today.replace(day=1),
+            import_kwh=usage.month_import_kwh,
+            export_kwh=usage.month_export_kwh,
+            cost=usage.month_cost,
+            export_value=usage.month_export_value,
+        )
+
+    def _deposit(self, usage: UsageSummary | None) -> DepositStatus:
+        return deposit_status(
+            self._year_months,
+            self._current_month(usage),
+            dt_util.now().date(),
+            self.settlement,
+            self.deposit_mode,
+            self.deposit_margin,
+            self.tariff,
+        )
+
+    def _pv_kwh(self, horizon: list[PriceSlot], now: datetime, pv: PvState) -> tuple[dict, str]:
+        """Prognoza PV (kWh) dla przedziałów planu i jej źródło."""
+        tz = dt_util.get_default_time_zone()
+        out: dict[datetime, float] = {}
+        if self._pv_hourly:
+            for s in horizon:
+                total = 0.0
+                hour = s.start.replace(minute=0, second=0, microsecond=0)
+                while hour < s.end:
+                    total += self._pv_hourly.get(hour, 0.0)
+                    hour += timedelta(hours=1)
+                factor = self.pv_correction[dt_util.as_local(s.start).month - 1]
+                out[s.start] = total * min(1.0, s.hours) * factor
+            return out, "energy_forecast"
+        today = dt_util.as_local(now).date()
+        hourly: dict[datetime, float] = {}
+        lat, lon = self.hass.config.latitude, self.hass.config.longitude
+        for offset, total in ((0, pv.forecast_today_kwh), (1, pv.forecast_tomorrow_kwh)):
+            if not total or total <= 0:
+                continue
+            day = today + timedelta(days=offset)
+            shape = spread_daily(day, 1.0, lat, lon)
+            if offset == 0:
+                # Prognoza „na dziś” to produkcja pozostała do końca dnia
+                shape = {t: w for t, w in shape.items() if t + timedelta(hours=1) > now}
+            norm = sum(shape.values())
+            if norm <= 0:
+                continue
+            for t, w in shape.items():
+                hourly[t] = hourly.get(t, 0.0) + total * w / norm
+        if not hourly:
+            return out, "none"
+        for s in horizon:
+            hour = s.start.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+            factor = self.pv_correction[s.start.astimezone(tz).month - 1]
+            out[s.start] = hourly.get(hour, 0.0) * min(1.0, s.hours) * factor
+        return out, "daily_sensors"
+
+    def _energy_context(
+        self, slots: list[PriceSlot], now: datetime, pv: PvState, deposit: DepositStatus
+    ) -> EnergyContext:
+        tz = dt_util.get_default_time_zone()
+        horizon = [s for s in slots if s.end > now and s.buy is not None]
+        buy, sell = cash_prices(
+            horizon,
+            self.settlement,
+            deposit.covers,
+            self.cfg.export_allowed,
+            self.tariff,
+            tz,
+        )
+        load: dict[datetime, float] = {}
+        if self._profile is not None:
+            for s in horizon:
+                temp = self._temps.get(s.start.replace(minute=0, second=0, microsecond=0))
+                load[s.start] = self._profile.kwh(s.start.astimezone(tz), s.hours, temp)
+            load_source = "history"
+        elif self.cfg.avg_load_kw > 0:
+            load_source = "average"
+        else:
+            load_source = "default"
+        pv_kwh, pv_source = self._pv_kwh(horizon, now, pv)
+        return EnergyContext(
+            load_kwh=load,
+            pv_kwh=pv_kwh,
+            cash_buy={s.start: b for s, b in zip(horizon, buy, strict=True)},
+            cash_sell={s.start: v for s, v in zip(horizon, sell, strict=True)},
+            default_load_kw=DEFAULT_LOAD_KW,
+            deposit_covered=deposit.covers,
+            full_coverage=deposit.covers and self.settlement == SETTLEMENT_PSTRYK,
+            load_source=load_source,
+            pv_source=pv_source,
+        )
+
+    def priced_slots(self) -> list[PriceSlot]:
+        """Ceny z poprawką na strefową taryfę dystrybucyjną."""
+        return apply_tariff(self._slots, self.tariff, dt_util.get_default_time_zone())
+
     def _build(self) -> PstrykData:
         now = dt_util.utcnow()
         soc = self.read_soc()
-        self._discharge_locked = update_discharge_lock(self._discharge_locked, soc, self.cfg)
         pv = self.read_pv()
-        storm = self.storm_active()
-        cfg = self.cfg
-        if storm and self.storm_reserve > cfg.min_soc:
-            # Ostrzeżenie: podnosimy rezerwę, której nie zużywamy na oszczędzanie
-            cfg = replace(cfg, min_soc=self.storm_reserve)
-            self._discharge_locked = update_discharge_lock(self._discharge_locked, soc, cfg)
-        planned = make_plan(self._slots, now, soc, cfg, self._discharge_locked, pv)
+        cfg, storm, winter = self._effective_cfg(now)
+        self._discharge_locked = update_discharge_lock(self._discharge_locked, soc, cfg)
+        slots = self.priced_slots()
+        usage = None
+        year = None
+        today = dt_util.now().date()
+        if self._usage_days:
+            usage = summarize(
+                self._usage_days,
+                today,
+                calendar.monthrange(today.year, today.month)[1],
+            )
+        if self._year_months or usage is not None:
+            year = summarize_year(self._year_months, today, usage)
+        deposit = self._deposit(usage)
+        energy = None
+        if cfg.threshold_mode == THRESHOLD_ENERGY:
+            energy = self._energy_context(slots, now, pv, deposit)
+        planned = make_plan(slots, now, soc, cfg, self._discharge_locked, pv, energy)
+        if (
+            self.reserve is not None
+            and self.reserve_charge
+            and soc is not None
+            and soc < min(self.reserve, cfg.max_soc) - 1
+            and not pv.sufficient
+            and planned.current is not None
+        ):
+            planned = replace(
+                planned,
+                mode=Mode.CHARGE,
+                target_soc=min(self.reserve, cfg.max_soc),
+                reason=(
+                    f"Rezerwa awaryjna: doładowanie z sieci do {self.reserve:.0f}% "
+                    f"(SoC {soc:.0f}%)"
+                ),
+            )
+        if energy is not None:
+            planned.extra = {
+                "load_source": energy.load_source,
+                "pv_source": energy.pv_source,
+            }
         plan = apply_override(planned, self.override, soc, cfg, self._discharge_locked)
         self._outage = grid_outage(self.read_voltages(), OUTAGE_VOLTAGE)
         if self._outage:
@@ -448,19 +713,8 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         )
         grid_limit = self._throttled_limit(plan.mode, now)
         self._update_savings(price)
-        usage = None
-        year = None
-        today = dt_util.now().date()
-        if self._usage_days:
-            usage = summarize(
-                self._usage_days,
-                today,
-                calendar.monthrange(today.year, today.month)[1],
-            )
-        if self._year_months or usage is not None:
-            year = summarize_year(self._year_months, today, usage)
         return PstrykData(
-            slots=self._slots,
+            slots=slots,
             plan=plan,
             soc=soc,
             last_fetch=self._last_fetch,
@@ -484,6 +738,14 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             effective_min_soc=cfg.min_soc,
             savings=replace(self.savings),
             mode_since=self._last_mode_change,
+            deposit=deposit,
+            reserve=self.reserve,
+            reserve_until=self.reserve_until,
+            winter_reserve=winter,
+            offpeak=is_offpeak(self.tariff.kind, dt_util.now()),
+            price_source=current.source if current else self.price_source,
+            load_profile=self._profile,
+            pv_forecast_kwh=energy.pv_kwh if energy else {},
         )
 
     def _throttled_limit(self, mode: Mode | None, now: datetime) -> GridLimit:
@@ -537,7 +799,11 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
     async def _fetch_year(self, now: datetime) -> None:
         self._last_year_attempt = now
         today = dt_util.now().date()
-        start = dt_util.start_of_local_day(today.replace(month=1, day=1))
+        # 12 miesięcy wstecz: podsumowanie roku i bilans depozytu prosumenckiego
+        first = today.replace(day=1)
+        for _ in range(DEPOSIT_MONTHS - 1):
+            first = (first - timedelta(days=1)).replace(day=1)
+        start = dt_util.start_of_local_day(min(first, today.replace(month=1, day=1)))
         nxt = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
         end = dt_util.start_of_local_day(nxt)
         months = await self.api.async_get_monthly_usage(
@@ -547,8 +813,53 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             self._year_months = months
             self._last_year_fetch = now
 
+    async def _fetch_pse(self, now: datetime) -> bool:
+        """Ceny z RCE PSE (źródło podstawowe albo awaryjne). Zwraca True, gdy pobrano."""
+        self._last_pse_attempt = now
+        today = dt_util.now().date()
+        tz = dt_util.get_default_time_zone()
+        rce = await async_fetch_rce(self.session, [today, today + timedelta(days=1)])
+        slots = build_slots(rce, self.tariff, self.pse_adder, self.pse_sell_factor, tz)
+        if not slots:
+            return False
+        self._merge_slots(slots, prefer_existing=self.price_source != SOURCE_PSE)
+        if self.price_source == SOURCE_PSE:
+            self._last_fetch = now
+        return True
+
+    def _merge_slots(self, slots: list[PriceSlot], prefer_existing: bool = False) -> None:
+        """Łączy nowe przedziały z zapisanymi (np. wczorajszymi), nadpisując stare dane.
+
+        `prefer_existing` – nie nadpisuje cen Pstryka cenami awaryjnymi z PSE.
+        """
+        start = dt_util.start_of_local_day()
+        merged = {s.start: s for s in self._slots if s.end > start}
+        for slot in slots:
+            old = merged.get(slot.start)
+            if prefer_existing and old is not None and old.buy is not None and old.source != "pse":
+                continue
+            merged[slot.start] = slot
+        self._slots = sorted(merged.values(), key=lambda s: s.start)
+
+    def _pse_due(self, now: datetime) -> bool:
+        return self._last_pse_attempt is None or now - self._last_pse_attempt >= timedelta(
+            minutes=MIN_FETCH_INTERVAL_MINUTES
+        )
+
     async def _fetch_prices(self, now: datetime) -> None:
         self._last_attempt = now
+        if self.price_source == SOURCE_PSE:
+            try:
+                ok = await self._fetch_pse(now)
+            except PseError as err:
+                if not self._slots:
+                    raise UpdateFailed(str(err)) from err
+                _LOGGER.warning("%s – używam zapisanych cen", err)
+                return
+            if not ok and not self._slots:
+                raise UpdateFailed("API PSE nie zwróciło cen")
+            self._blocked_until = None
+            return
         start = dt_util.start_of_local_day()
         end = dt_util.start_of_local_day(start.date() + timedelta(days=2))
         slots = await self.api.async_get_prices(start, end)
@@ -556,11 +867,7 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
             if not self._slots:
                 raise UpdateFailed("API Pstryk zwróciło pustą listę cen")
             return
-        # Zachowujemy przedziały z poprzednich pobrań (np. wczorajsze),
-        # nadpisując je świeżymi danymi.
-        merged = {s.start: s for s in self._slots if s.end > start}
-        merged.update({s.start: s for s in slots})
-        self._slots = sorted(merged.values(), key=lambda s: s.start)
+        self._merge_slots(slots)
         self._last_fetch = now
         self._blocked_until = None
 
@@ -580,6 +887,14 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
 
     async def async_refresh_prices(self) -> None:
         """Ręczne odświeżenie cen (przycisk) – z poszanowaniem limitu API."""
+        if self.price_source == SOURCE_PSE:
+            try:
+                await self._fetch_pse(dt_util.utcnow())
+            except PseError as err:
+                raise HomeAssistantError(str(err)) from err
+            self._save()
+            self.async_recompute()
+            return
         if not self.api.budget_left():
             raise HomeAssistantError(
                 "Wykorzystano limit 3 zapytań na godzinę do API Pstryk – spróbuj później"
@@ -612,13 +927,22 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
                 raise ConfigEntryAuthFailed(str(err)) from err
             except PstrykRateLimitError as err:
                 self._blocked_until = now + timedelta(seconds=err.retry_after)
-                if not self._slots:
+                if not self._slots and not self.pse_fallback:
                     raise UpdateFailed(str(err)) from err
                 _LOGGER.warning("%s – używam zapisanych cen", err)
             except PstrykError as err:
-                if not self._slots:
+                if not self._slots and not self.pse_fallback:
                     raise UpdateFailed(str(err)) from err
                 _LOGGER.warning("Nie udało się pobrać cen (%s) – używam zapisanych", err)
+        if await self._async_fallback(now):
+            changed = True
+        if not self._slots:
+            raise UpdateFailed("Brak cen energii (API Pstryk i PSE niedostępne)")
+        await self._async_refresh_forecasts(now)
+        if not self.has_api:
+            if changed:
+                self._save()
+            return self._build()
         # Dane z licznika mają niższy priorytet: zostawiamy 1 wolne zapytanie na ceny
         if self._needs_usage(now) and self.api.budget_left(reserve=1):
             try:
@@ -645,6 +969,171 @@ class PstrykCoordinator(DataUpdateCoordinator[PstrykData]):
         if changed:
             self._save()
         return self._build()
+
+    def _missing_prices(self, now: datetime) -> bool:
+        """Brak ceny na teraz albo (po 13:00) brak cen na jutro."""
+        if not any(s.contains(now) and s.buy is not None for s in self._slots):
+            return True
+        local = dt_util.as_local(now)
+        if local.hour < TOMORROW_PRICES_HOUR + 1:
+            return False
+        tomorrow = local.date() + timedelta(days=1)
+        return not any(
+            dt_util.as_local(s.start).date() == tomorrow and s.buy is not None
+            for s in self._slots
+        )
+
+    async def _async_fallback(self, now: datetime) -> bool:
+        """Awaryjne ceny z RCE PSE, gdy API Pstryka nie dostarczyło cen."""
+        if (
+            self.price_source != SOURCE_PSTRYK
+            or not self.pse_fallback
+            or not self._missing_prices(now)
+            or not self._pse_due(now)
+        ):
+            return False
+        try:
+            ok = await self._fetch_pse(now)
+        except PseError as err:
+            _LOGGER.debug("Awaryjne ceny PSE niedostępne: %s", err)
+            return False
+        if ok:
+            _LOGGER.info("Brak cen z API Pstryk – używam cen wyliczonych z RCE PSE")
+        return ok
+
+    # --------------------------------------------------------------- prognozy
+    async def _async_refresh_forecasts(self, now: datetime) -> None:
+        """Profil zużycia (co kilka godzin), prognoza pogody i PV (co godzinę)."""
+        if self.cfg.threshold_mode != THRESHOLD_ENERGY:
+            return
+        if self._profile_at is None or now - self._profile_at >= timedelta(
+            hours=LOAD_PROFILE_INTERVAL_HOURS
+        ):
+            self._profile_at = now
+            try:
+                self._profile = await self._async_load_profile(now) or self._profile
+            except Exception as err:  # noqa: BLE001 – brak historii nie może blokować planu
+                _LOGGER.debug("Nie udało się zbudować profilu zużycia: %s", err)
+        if self._forecast_at is not None and now - self._forecast_at < timedelta(
+            minutes=FORECAST_INTERVAL_MINUTES
+        ):
+            return
+        self._forecast_at = now
+        if self.weather_entity:
+            try:
+                self._temps = await self._async_weather_temps()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Brak prognozy temperatury: %s", err)
+        if self.pv_forecast_energy:
+            try:
+                self._pv_hourly = await self._async_pv_forecast()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Brak godzinowej prognozy PV: %s", err)
+
+    async def _async_load_profile(self, now: datetime) -> LoadProfile | None:
+        """Godzinowy profil zużycia domu ze statystyk (recorder)."""
+        energy_id = self.load_energy_entity
+        power_id = self.load_power_entity
+        source = energy_id or power_id
+        if not source or "recorder" not in self.hass.config.components:
+            return None
+        from homeassistant.components.recorder import get_instance  # noqa: PLC0415
+        from homeassistant.components.recorder.statistics import (  # noqa: PLC0415
+            statistics_during_period,
+        )
+
+        ids = {source}
+        if self.outdoor_temp_entity:
+            ids.add(self.outdoor_temp_entity)
+        start = now - timedelta(days=self.load_history_days)
+        stats = await get_instance(self.hass).async_add_executor_job(
+            statistics_during_period,
+            self.hass,
+            start,
+            now,
+            ids,
+            "hour",
+            {"energy": "kWh", "power": "kW", "temperature": "°C"},
+            {"change", "mean"},
+        )
+        tz = dt_util.get_default_time_zone()
+
+        def rows(entity: str, key: str) -> list[tuple[datetime, float]]:
+            out = []
+            for row in stats.get(entity, []):
+                value = row.get(key)
+                begin = row.get("start")
+                if value is None or begin is None:
+                    continue
+                if isinstance(begin, (int, float)):
+                    begin = dt_util.utc_from_timestamp(begin)
+                out.append((begin.astimezone(tz), float(value)))
+            return out
+
+        energy = rows(source, "change" if energy_id else "mean")
+        temps = rows(self.outdoor_temp_entity, "mean") if self.outdoor_temp_entity else None
+        return build_profile(energy, temps, self.hp_kw_per_deg)
+
+    async def _async_weather_temps(self) -> dict[datetime, float]:
+        """Godzinowa prognoza temperatury (weather.get_forecasts)."""
+        response = await self.hass.services.async_call(
+            "weather",
+            "get_forecasts",
+            {"entity_id": self.weather_entity, "type": "hourly"},
+            blocking=True,
+            return_response=True,
+        )
+        out: dict[datetime, float] = {}
+        for item in (response or {}).get(self.weather_entity, {}).get("forecast", []):
+            moment = dt_util.parse_datetime(str(item.get("datetime")))
+            temp = item.get("temperature")
+            if moment is None or temp is None:
+                continue
+            out[dt_util.as_utc(moment).replace(minute=0, second=0, microsecond=0)] = float(temp)
+        return out
+
+    async def _async_pv_forecast(self) -> dict[datetime, float]:
+        """Godzinowa prognoza PV z integracji prognoz ustawionych w panelu Energia."""
+        from homeassistant.components.energy.data import (  # noqa: PLC0415
+            async_get_manager,
+        )
+
+        manager = await async_get_manager(self.hass)
+        ids: set[str] = set()
+        for src in (manager.data or {}).get("energy_sources", []):
+            if src.get("type") == "solar":
+                ids.update(src.get("config_entry_solar_forecast") or [])
+        forecasts = []
+        for entry_id in ids:
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            if entry is None:
+                continue
+            integration = await async_get_integration(self.hass, entry.domain)
+            platform = await integration.async_get_platform("energy")
+            fc = await platform.async_get_solar_forecast(self.hass, entry_id)
+            if fc:
+                forecasts.append(fc.get("wh_hours") or {})
+        return merge_wh_hours(forecasts)
+
+    # ---------------------------------------------------------------- usługi
+    @callback
+    def async_set_reserve(
+        self, value: float, until: datetime | None, charge: bool = False
+    ) -> None:
+        """Tymczasowa rezerwa magazynu (np. przed burzą)."""
+        self.reserve = max(0.0, min(100.0, float(value)))
+        self.reserve_until = until
+        self.reserve_charge = charge
+        self._save()
+        self.async_recompute()
+
+    @callback
+    def async_clear_reserve(self) -> None:
+        self.reserve = None
+        self.reserve_until = None
+        self.reserve_charge = False
+        self._save()
+        self.async_recompute()
 
     @callback
     def async_recompute(self, *_: object) -> None:
@@ -761,7 +1250,19 @@ def _dt(value: str | None) -> datetime | None:
     return dt_util.parse_datetime(value) if value else None
 
 
-_SLOT_FIELDS = ("buy", "sell", "is_cheap", "is_expensive", "net", "tge", "dist", "service", "vat", "excise")
+_SLOT_FIELDS = (
+    "buy",
+    "sell",
+    "is_cheap",
+    "is_expensive",
+    "net",
+    "tge",
+    "dist",
+    "service",
+    "vat",
+    "excise",
+    "source",
+)
 
 
 def _slot_to_dict(slot: PriceSlot) -> dict:
@@ -775,5 +1276,5 @@ def _slot_from_dict(data: dict) -> PriceSlot:
     return PriceSlot(
         start=dt_util.parse_datetime(data["start"]),
         end=dt_util.parse_datetime(data["end"]),
-        **{f: data.get(f) for f in _SLOT_FIELDS if f in data},
+        **{f: data[f] for f in _SLOT_FIELDS if data.get(f) is not None},
     )

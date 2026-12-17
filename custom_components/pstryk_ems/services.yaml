@@ -1,0 +1,57 @@
+get_plan:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: pstryk_ems
+set_reserve:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: pstryk_ems
+    reserve:
+      required: true
+      default: 80
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+    duration:
+      selector:
+        duration: {}
+    until:
+      selector:
+        datetime: {}
+    charge:
+      default: false
+      selector:
+        boolean: {}
+clear_reserve:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: pstryk_ems
+cheapest_window:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: pstryk_ems
+    hours:
+      required: true
+      default: 2
+      selector:
+        number:
+          min: 0.25
+          max: 24
+          step: 0.25
+          unit_of_measurement: h
+    start_after:
+      selector:
+        datetime: {}
+    end_before:
+      selector:
+        datetime: {}

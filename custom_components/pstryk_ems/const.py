@@ -62,11 +62,51 @@ CONF_STORM_RESERVE = "storm_reserve"
 CONF_MODE_MIN_MINUTES = "mode_min_minutes"
 CONF_LIMIT_STEP_W = "limit_step_w"
 CONF_LIMIT_INTERVAL_MIN = "limit_interval_min"
+# Źródło cen (wpis integracji)
+CONF_PRICE_SOURCE = "price_source"
+SOURCE_PSTRYK = "pstryk"  # API Pstryka (z awaryjnym wyliczeniem z RCE PSE)
+SOURCE_PSE = "pse"  # cena liczona z RCE PSE + marża sprzedawcy + dystrybucja + VAT
+# Taryfa dystrybucyjna i rozliczenie
+CONF_DIST_TARIFF = "dist_tariff"
+CONF_DIST_PEAK = "dist_peak"
+CONF_DIST_OFF = "dist_off"
+CONF_DIST_BASE = "dist_base"
+CONF_VAT = "vat"
+CONF_PSE_ADDER = "pse_adder"
+CONF_PSE_SELL_FACTOR = "pse_sell_factor"
+CONF_PSE_FALLBACK = "pse_fallback"
+CONF_SETTLEMENT = "settlement"
+CONF_DEPOSIT_COVERS = "deposit_covers"
+CONF_DEPOSIT_MARGIN = "deposit_margin"
+# Prognozy zużycia i produkcji
+CONF_WEATHER_ENTITY = "weather_entity"
+CONF_OUTDOOR_TEMP_ENTITY = "outdoor_temp_entity"
+CONF_HP_KW_PER_DEG = "hp_kw_per_deg"
+CONF_LOAD_HISTORY_DAYS = "load_history_days"
+CONF_PV_FORECAST_ENERGY = "pv_forecast_energy"
+CONF_PV_CORRECTION = "pv_correction"
+CONF_DISCHARGE_POWER_KW = "discharge_power_kw"
+CONF_WINTER_MIN_SOC = "winter_min_soc"
+
+TARIFF_API = "api"  # ceny z API zawierają już właściwą dystrybucję
+TARIFF_G11 = "g11"
+TARIFF_G12 = "g12"
+TARIFF_G12W = "g12w"
+
+SETTLEMENT_NONE = "none"  # bez rozliczania nadwyżek (oddana energia nic nie daje)
+SETTLEMENT_NET_BILLING = "net_billing"  # depozyt pokrywa tylko część energetyczną
+SETTLEMENT_PSTRYK = "pstryk"  # depozyt pokrywa cały rachunek, nadwyżka nie jest wypłacana
+
+DEPOSIT_AUTO = "auto"
+DEPOSIT_YES = "yes"
+DEPOSIT_NO = "no"
 
 # Sposoby wyznaczania progów taniej/drogiej energii
 THRESHOLD_FLAGS = "flags"  # flagi is_cheap / is_expensive od Pstryka
 THRESHOLD_ABSOLUTE = "absolute"  # stałe progi w PLN/kWh
 THRESHOLD_RELATIVE = "relative"  # X% najtańszych / najdroższych godzin
+# Planer energetyczny: ile kWh potrzeba na droższe godziny i skąd je najtaniej wziąć
+THRESHOLD_ENERGY = "energy"
 
 # Zachowanie w godzinach "pośrednich" (ani tanio, ani drogo)
 IDLE_HOLD = "hold"  # dom z sieci, magazyn czeka na drogie godziny
@@ -74,7 +114,7 @@ IDLE_AUTO = "auto"  # normalna praca falownika (autokonsumpcja)
 IDLE_SMART = "smart"  # magazyn w pośrednich tylko nadwyżką energii, gdy się opłaca
 
 DEFAULT_OPTIONS: dict = {
-    CONF_THRESHOLD_MODE: THRESHOLD_FLAGS,
+    CONF_THRESHOLD_MODE: THRESHOLD_ENERGY,
     CONF_CHEAP_PRICE: 0.50,
     CONF_EXPENSIVE_PRICE: 1.00,
     CONF_CHEAP_PERCENT: 25,
@@ -115,6 +155,27 @@ DEFAULT_OPTIONS: dict = {
     CONF_MODE_MIN_MINUTES: 0,
     CONF_LIMIT_STEP_W: 250,
     CONF_LIMIT_INTERVAL_MIN: 5,
+    # Energa-Operator 2026, netto, wszystkie składniki zmienne (sieciowa, jakościowa,
+    # OZE, kogeneracyjna, mocowa w strefach jej poboru uśredniona)
+    CONF_DIST_TARIFF: TARIFF_API,
+    CONF_DIST_PEAK: 0.4017,
+    CONF_DIST_OFF: 0.0851,
+    CONF_DIST_BASE: 0.3485,
+    CONF_VAT: 23,
+    CONF_PSE_ADDER: 0.08,
+    CONF_PSE_SELL_FACTOR: 1.23,
+    CONF_PSE_FALLBACK: True,
+    CONF_SETTLEMENT: SETTLEMENT_PSTRYK,
+    CONF_DEPOSIT_COVERS: DEPOSIT_AUTO,
+    CONF_DEPOSIT_MARGIN: 10,
+    CONF_WEATHER_ENTITY: None,
+    CONF_OUTDOOR_TEMP_ENTITY: None,
+    CONF_HP_KW_PER_DEG: 0.0,
+    CONF_LOAD_HISTORY_DAYS: 21,
+    CONF_PV_FORECAST_ENERGY: True,
+    CONF_PV_CORRECTION: "100,100,100,100,100,100,100,100,100,100,100,100",
+    CONF_DISCHARGE_POWER_KW: 0.0,
+    CONF_WINTER_MIN_SOC: 0,
 }
 
 ENTITY_OPTIONS = (
@@ -127,6 +188,8 @@ ENTITY_OPTIONS = (
     "load_energy_entity",
     "grid_energy_entity",
     "storm_entity",
+    "weather_entity",
+    "outdoor_temp_entity",
 )
 MULTI_ENTITY_OPTIONS = ("phase_entities", "grid_voltage_entities")
 
@@ -151,3 +214,23 @@ OVERRIDE_PLAN = "plan"
 OVERRIDE_OPTIONS = [OVERRIDE_PLAN, "charge", "battery", "hold", "auto"]
 
 STORAGE_VERSION = 1
+
+# Miesiące, w których obowiązuje zimowa rezerwa magazynu
+WINTER_MONTHS = (11, 12, 1, 2, 3)
+# Jak często odświeżać profil zużycia z historii (recorder)
+LOAD_PROFILE_INTERVAL_HOURS = 6
+# Jak często odświeżać prognozę pogody i produkcji PV
+FORECAST_INTERVAL_MINUTES = 60
+# Ile miesięcy wstecz liczyć bilans depozytu prosumenckiego
+DEPOSIT_MONTHS = 12
+# Minimalna liczba miesięcy danych, by automatycznie ocenić depozyt
+DEPOSIT_MIN_MONTHS = 6
+# Domyślne zużycie domu, gdy nie ma historii ani ustawionej średniej (kW)
+DEFAULT_LOAD_KW = 0.5
+
+PSE_API_URL = "https://api.raporty.pse.pl/api/rce-pln"
+
+SERVICE_GET_PLAN = "get_plan"
+SERVICE_SET_RESERVE = "set_reserve"
+SERVICE_CLEAR_RESERVE = "clear_reserve"
+SERVICE_CHEAPEST_WINDOW = "cheapest_window"

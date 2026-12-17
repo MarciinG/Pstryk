@@ -27,6 +27,12 @@ async def async_get_config_entry_diagnostics(
             "options": dict(entry.options),
         },
         "planner_config": asdict(coordinator.cfg),
+        "tariff": asdict(coordinator.tariff),
+        "price_source": coordinator.price_source,
+        "deposit": asdict(data.deposit) if data and data.deposit else None,
+        "load_profile": asdict(data.load_profile) if data and data.load_profile else None,
+        "pv_forecast_hours": len(coordinator._pv_hourly),  # noqa: SLF001
+        "temperature_forecast_hours": len(coordinator._temps),  # noqa: SLF001
         "api_requests_last_hour": coordinator.api.requests_last_hour(),
         "last_price_fetch": data.last_fetch.isoformat() if data and data.last_fetch else None,
         "price_slots": len(data.slots) if data else 0,
@@ -36,6 +42,9 @@ async def async_get_config_entry_diagnostics(
             "planned_mode": data.planned_mode,
             "override": data.override,
             "reason": plan.reason,
+            "strategy": plan.strategy,
+            "target_soc": plan.target_soc,
+            "expected_gain": plan.expected_gain,
             "soc": data.soc,
             "pv": {
                 "power_kw": data.pv.power_kw,

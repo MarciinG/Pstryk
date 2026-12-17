@@ -3,6 +3,7 @@
 import shutil
 from pathlib import Path
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -68,6 +69,8 @@ def _install_blueprints(hass):
         shutil.copy(f, dest / f.name)
 
 
+# Wyzwalacze z „for:” zostawiają timer do końca testu (nowsze wersje HA to zgłaszają)
+@pytest.mark.parametrize("expected_lingering_timers", [True])
 async def test_blueprints_charge_power_surplus_and_notify(hass, warsaw, aioclient_mock, freezer):
     from homeassistant.core import ServiceCall
 
@@ -235,3 +238,76 @@ async def test_deye_example_script_and_automation(hass, warsaw, aioclient_mock, 
     w = writes()
     assert all(w[f"select.deye_program_{n}_charging"] == "Disabled" for n in range(1, 7))
     assert not any(k.endswith("_soc") for k in w)  # SoC już 100 – bez zapisów
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_new_blueprints(hass, warsaw, aioclient_mock, freezer):
+    """CWU, pompa ciepła, rezerwa przy ostrzeżeniach, okno dla pralki, plan wieczorny."""
+    from homeassistant.core import ServiceCall
+
+    _install_blueprints(hass)
+    hass.states.async_set("sensor.battery_soc", "30")
+    _mock_api(aioclient_mock, freezer, 2)  # 02:10 – tanio
+    await _setup(hass, {"soc_entity": "sensor.battery_soc", "threshold_mode": "energy",
+                        "capacity_kwh": 10, "charge_power_kw": 5, "avg_load_kw": 1})
+    temps: list[ServiceCall] = []
+    climate_calls: list[ServiceCall] = []
+    notes: list[ServiceCall] = []
+    hass.services.async_register("water_heater", "set_temperature", temps.append)
+    hass.services.async_register("climate", "set_temperature", climate_calls.append)
+    hass.services.async_register("notify", "test_phone", notes.append)
+    hass.states.async_set("water_heater.cwu", "heat_pump")
+    hass.states.async_set("climate.salon", "heat")
+    assert await async_setup_component(hass, "input_boolean", {"input_boolean": {
+        "storm": {}, "washer_ready": {}, "washer_started": {}}})
+    assert await async_setup_component(hass, "automation", {"automation": [
+        {"id": "dhw", "alias": "dhw", "use_blueprint": {"path": "pstryk_ems/dhw_boost.yaml", "input": {
+            "water_heater": "water_heater.cwu"}}},
+        {"id": "hp", "alias": "hp", "use_blueprint": {"path": "pstryk_ems/heat_pump_smart.yaml", "input": {
+            "climates": ["climate.salon"], "comfort_temp": 21}}},
+        {"id": "storm", "alias": "storm", "use_blueprint": {"path": "pstryk_ems/storm_reserve.yaml", "input": {
+            "warnings": ["input_boolean.storm"], "reserve": 85}}},
+        {"id": "washer", "alias": "washer", "use_blueprint": {
+            "path": "pstryk_ems/appliance_cheapest_window.yaml", "input": {
+                "ready_entity": "input_boolean.washer_ready", "run_hours": 1,
+                "deadline": "07:00:00",
+                "start_actions": [{"action": "input_boolean.turn_on",
+                                   "target": {"entity_id": "input_boolean.washer_started"}}],
+            }}},
+        {"id": "evening", "alias": "evening", "use_blueprint": {"path": "pstryk_ems/evening_plan.yaml", "input": {
+            "notify_service": "notify.test_phone"}}},
+    ]})
+    await hass.async_block_till_done()
+    assert all(s.state == "on" for s in hass.states.async_all("automation"))
+
+    # Tania godzina -> CWU boost, termostat +1°C
+    for auto in ("dhw", "hp"):
+        await hass.services.async_call(
+            "automation", "trigger", {"entity_id": f"automation.{auto}"}, blocking=True
+        )
+    await hass.async_block_till_done()
+    assert temps and temps[-1].data["temperature"] == 55
+    assert climate_calls and climate_calls[-1].data["temperature"] == 22
+
+    # Ostrzeżenie -> rezerwa 85%, koniec ostrzeżenia -> powrót
+    hass.states.async_set("input_boolean.storm", "on")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.pstryk_reserve_soc").state == "85"
+    mode = hass.states.get("sensor.pstryk_battery_mode")
+    assert mode.state == "charge" and "Rezerwa awaryjna" in mode.attributes["reason"]
+    assert hass.states.get("sensor.pstryk_target_soc").state == "85"
+    hass.states.async_set("input_boolean.storm", "off")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.pstryk_reserve_soc").state == "25"
+
+    # Pralka: najtańsza godzina przed 7:00 to 02:00 (trwa) -> start od razu
+    await hass.services.async_call("input_boolean", "turn_on",
+                                   {"entity_id": "input_boolean.washer_ready"}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get("input_boolean.washer_started").state == "on"
+
+    # Wieczorne podsumowanie
+    await hass.services.async_call("automation", "trigger", {
+        "entity_id": "automation.evening"}, blocking=True)
+    await hass.async_block_till_done()
+    assert notes and "Ładowanie z sieci" in notes[-1].data["message"]

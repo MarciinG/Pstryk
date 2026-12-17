@@ -1,0 +1,73 @@
+blueprint:
+  name: Pstryk – pralka / zmywarka w najtańszym oknie
+  description: >
+    Gdy urządzenie jest gotowe (np. włączony „start opóźniony”, encja gotowości z
+    WashData albo input_boolean), szuka najtańszego okna o zadanej długości przed
+    terminem (akcja `pstryk_ems.cheapest_window`), czeka do jego początku i uruchamia
+    urządzenie. Jeśli okna nie da się znaleźć, uruchamia od razu.
+  domain: automation
+  input:
+    ready_entity:
+      name: Urządzenie gotowe do startu
+      selector:
+        entity:
+          filter:
+            - domain: [binary_sensor, input_boolean, switch]
+    run_hours:
+      name: Czas pracy programu
+      default: 2
+      selector:
+        number: { min: 0.5, max: 8, step: 0.5, unit_of_measurement: h }
+    deadline:
+      name: Zakończyć przed
+      default: "07:00:00"
+      selector:
+        time: {}
+    start_actions:
+      name: Akcje uruchamiające urządzenie
+      selector:
+        action: {}
+    notify_service:
+      name: Powiadomienie o planowanym starcie (opcjonalnie)
+      default: ""
+      selector:
+        text: {}
+
+mode: restart
+
+variables:
+  run_hours: !input run_hours
+  deadline: !input deadline
+  notify_service: !input notify_service
+  ready: !input ready_entity
+
+triggers:
+  - trigger: state
+    entity_id: !input ready_entity
+    to: "on"
+
+actions:
+  - variables:
+      end_before: >
+        {% set d = today_at(deadline) %}
+        {{ (d if d > now() + timedelta(hours=run_hours) else d + timedelta(days=1)).isoformat() }}
+  - action: pstryk_ems.cheapest_window
+    data:
+      hours: "{{ run_hours }}"
+      end_before: "{{ end_before }}"
+    response_variable: window
+  - if: "{{ notify_service != '' and window.found }}"
+    then:
+      - action: "{{ notify_service }}"
+        data:
+          message: >
+            Start {{ as_timestamp(window.start) | timestamp_custom('%H:%M') }}
+            (średnio {{ window.average_price }} zł/kWh)
+  - if: "{{ window.found and window.delay_seconds > 0 }}"
+    then:
+      - delay:
+          seconds: "{{ window.delay_seconds }}"
+  - condition: state
+    entity_id: !input ready_entity
+    state: "on"
+  - sequence: !input start_actions

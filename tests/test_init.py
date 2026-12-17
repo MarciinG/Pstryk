@@ -128,7 +128,9 @@ async def test_options_flow(hass, warsaw, aioclient_mock, freezer):
     entry = await _setup(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.MENU
-    assert set(result["menu_options"]) == {"prices", "battery", "pv", "grid", "savings", "outage"}
+    assert set(result["menu_options"]) == {
+        "prices", "tariff", "battery", "pv", "forecast", "grid", "savings", "outage"
+    }
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "battery"}

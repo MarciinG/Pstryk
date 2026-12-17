@@ -181,6 +181,54 @@ def _mode_attrs(d: PstrykData) -> dict[str, Any]:
             {"start": _iso(s), "price": _round(s.buy), "mode": m.value}
             for s, m in p.schedule
         ],
+        "strategy": p.strategy,
+        "target_soc": None if p.target_soc is None else round(p.target_soc),
+        "expected_gain": p.expected_gain,
+        "deposit_covers_bills": d.deposit.covers if d.deposit else None,
+        "price_source": d.price_source,
+        "load_source": p.extra.get("load_source"),
+        "pv_source": p.extra.get("pv_source"),
+        "reserve_until": d.reserve_until.isoformat() if d.reserve_until else None,
+        "winter_reserve": d.winter_reserve,
+    }
+
+
+def _forecast_attrs(d: PstrykData) -> dict[str, Any]:
+    p = d.plan
+    return {
+        "hours": [
+            {**f, "start": dt_util.as_local(f["start"]).isoformat(), "price": _round(f["price"])}
+            for f in p.forecast
+        ],
+        "load_source": p.extra.get("load_source"),
+        "pv_source": p.extra.get("pv_source"),
+    }
+
+
+def _deposit_attrs(d: PstrykData) -> dict[str, Any]:
+    dep = d.deposit
+    if dep is None:
+        return {}
+    return {
+        "covers_bills": dep.covers,
+        "source": dep.source,
+        "months": dep.months,
+        "cost": round(dep.cost, 2),
+        "billable": round(dep.billable, 2),
+        "deposit": round(dep.deposit, 2),
+    }
+
+
+def _load_profile_attrs(d: PstrykData) -> dict[str, Any]:
+    prof = d.load_profile
+    if prof is None:
+        return {}
+    return {
+        "days": prof.days,
+        "workday": list(prof.workday),
+        "freeday": list(prof.freeday),
+        "reference_temperature": None if prof.ref_temp is None else round(prof.ref_temp, 1),
+        "kw_per_deg": prof.kw_per_deg,
     }
 
 
@@ -358,6 +406,50 @@ SENSORS: tuple[PstrykSensorDescription, ...] = (
             if (n := _next_change(d)) and (c := _current(d))
             else {}
         ),
+    ),
+    # ---------------- Planer energetyczny ----------------
+    PstrykSensorDescription(
+        key="target_soc",
+        native_unit_of_measurement="%",
+        icon="mdi:battery-arrow-up",
+        value_fn=lambda d: None if d.plan.target_soc is None else round(d.plan.target_soc),
+    ),
+    PstrykSensorDescription(
+        key="reserve_soc",
+        native_unit_of_measurement="%",
+        icon="mdi:battery-lock",
+        value_fn=lambda d: round(d.effective_min_soc),
+    ),
+    PstrykSensorDescription(
+        key="plan_gain",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="PLN",
+        suggested_display_precision=2,
+        icon="mdi:piggy-bank-outline",
+        value_fn=lambda d: d.plan.expected_gain,
+        attrs_fn=_forecast_attrs,
+    ),
+    PstrykSensorDescription(
+        key="deposit_balance",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="PLN",
+        suggested_display_precision=0,
+        icon="mdi:safe",
+        value_fn=lambda d: (
+            round(d.deposit.balance, 2)
+            if d.deposit and d.deposit.source in ("auto", "no_data") and d.deposit.months
+            else None
+        ),
+        attrs_fn=_deposit_attrs,
+    ),
+    PstrykSensorDescription(
+        key="load_profile_days",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement="d",
+        icon="mdi:chart-bell-curve",
+        entity_registry_enabled_default=False,
+        value_fn=lambda d: d.load_profile.days if d.load_profile else None,
+        attrs_fn=_load_profile_attrs,
     ),
     # ---------------- Licznik: zużycie i koszty ----------------
     PstrykSensorDescription(

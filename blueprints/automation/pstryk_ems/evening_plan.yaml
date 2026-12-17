@@ -1,0 +1,42 @@
+blueprint:
+  name: Pstryk – wieczorne podsumowanie planu
+  description: >
+    Codziennie o wybranej godzinie wysyła plan magazynu na noc i jutro: kiedy ładować
+    z sieci, do jakiego SoC, ile energii i szacowany zysk – z akcji `pstryk_ems.get_plan`.
+  domain: automation
+  input:
+    notify_service:
+      name: Usługa powiadomień
+      default: notify.notify
+      selector:
+        text: {}
+    time:
+      name: Godzina
+      default: "20:00:00"
+      selector:
+        time: {}
+
+mode: single
+
+variables:
+  notify_service: !input notify_service
+
+triggers:
+  - trigger: time
+    at: !input time
+
+actions:
+  - action: pstryk_ems.get_plan
+    response_variable: plan
+  - variables:
+      charge: "{{ plan.charge_hours | map('as_datetime') | map('as_local') | map(attribute='hour') | list }}"
+  - action: "{{ notify_service }}"
+    data:
+      title: Plan magazynu
+      message: >
+        {% if plan.deposit_covers_bills %}Depozyt pokrywa rachunki – bez ładowania z sieci.
+        {% elif charge | count > 0 %}Ładowanie z sieci: {{ charge | join(', ') }}:00,
+        {{ plan.grid_charge_kwh }} kWh.
+        {% else %}Bez ładowania z sieci – nie opłaca się.{% endif %}
+        Teraz: {{ plan.reason }}
+        {% if plan.expected_gain %}Szacowany zysk: {{ plan.expected_gain }} zł.{% endif %}

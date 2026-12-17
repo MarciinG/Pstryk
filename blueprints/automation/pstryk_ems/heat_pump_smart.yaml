@@ -1,0 +1,123 @@
+blueprint:
+  name: Pstryk – pompa ciepła (SG-Ready / termostaty) według cen
+  description: >
+    Przesuwa ogrzewanie w czasie: w tanich godzinach i przy nadwyżce z paneli dogrzewa
+    dom (bufor ciepła w ścianach i podłodze), w drogich – lekko obniża temperaturę.
+
+
+    • Termostaty: temperatura komfortu ± przesunięcie (np. +1°C tanio, −1°C drogo)
+
+    • SG-Ready (opcjonalnie, dwa przekaźniki wejść pompy):
+      normalnie 0/0, tanio lub nadwyżka 0/1 (zalecenie zwiększenia pracy),
+      drogo 1/0 (blokada – tylko jeśli ją włączysz; większość pomp ogranicza ją do 2 h)
+  domain: automation
+  input:
+    climates:
+      name: Termostaty (opcjonalnie)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: climate
+    comfort_temp:
+      name: Temperatura komfortu
+      default: 21
+      selector:
+        number: { min: 15, max: 26, step: 0.5, unit_of_measurement: "°C" }
+    boost_offset:
+      name: Podniesienie w tanich godzinach
+      default: 1
+      selector:
+        number: { min: 0, max: 3, step: 0.5, unit_of_measurement: "°C" }
+    eco_offset:
+      name: Obniżenie w drogich godzinach
+      default: 1
+      selector:
+        number: { min: 0, max: 3, step: 0.5, unit_of_measurement: "°C" }
+    sg_relay_1:
+      name: SG-Ready – przekaźnik 1 (blokada)
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: [switch, input_boolean]
+    sg_relay_2:
+      name: SG-Ready – przekaźnik 2 (zalecenie zwiększenia)
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: [switch, input_boolean]
+    sg_block:
+      name: Blokuj pompę w drogich godzinach (SG-Ready 1/0)
+      default: false
+      selector: { boolean: {} }
+    surplus_sensor:
+      name: Nadwyżka PV
+      default: binary_sensor.pstryk_pv_surplus
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+    cheap_sensor:
+      name: Tania godzina
+      default: binary_sensor.pstryk_cheap_now
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+    expensive_sensor:
+      name: Droga godzina
+      default: binary_sensor.pstryk_expensive_now
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+
+mode: restart
+
+variables:
+  climates: !input climates
+  relay_1: !input sg_relay_1
+  relay_2: !input sg_relay_2
+  block: !input sg_block
+  comfort: !input comfort_temp
+  boost: !input boost_offset
+  eco: !input eco_offset
+  surplus_entity: !input surplus_sensor
+  cheap_entity: !input cheap_sensor
+  expensive_entity: !input expensive_sensor
+  state_now: >
+    {% if is_state(surplus_entity, 'on') or is_state(cheap_entity, 'on') %}boost
+    {% elif is_state(expensive_entity, 'on') %}eco
+    {% else %}normal{% endif %}
+
+triggers:
+  - trigger: state
+    entity_id:
+      - !input surplus_sensor
+      - !input cheap_sensor
+      - !input expensive_sensor
+  - trigger: homeassistant
+    event: start
+
+actions:
+  - if: "{{ climates | length > 0 }}"
+    then:
+      - action: climate.set_temperature
+        target:
+          entity_id: "{{ climates }}"
+        data:
+          temperature: >
+            {{ comfort + boost if state_now == 'boost'
+               else comfort - eco if state_now == 'eco' else comfort }}
+  - if: "{{ relay_1 != '' and relay_2 != '' }}"
+    then:
+      - action: >
+          homeassistant.turn_{{ 'on' if state_now == 'eco' and block else 'off' }}
+        target:
+          entity_id: "{{ relay_1 }}"
+      - action: "homeassistant.turn_{{ 'on' if state_now == 'boost' else 'off' }}"
+        target:
+          entity_id: "{{ relay_2 }}"

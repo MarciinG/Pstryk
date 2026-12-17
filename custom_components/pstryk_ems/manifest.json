@@ -1,6 +1,7 @@
 {
   "domain": "pstryk_ems",
   "name": "Pstryk Energy Manager",
+  "after_dependencies": ["energy", "recorder", "weather"],
   "codeowners": ["@MarciinG"],
   "config_flow": true,
   "dependencies": [],
@@ -9,5 +10,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/MarciinG/pstryk/issues",
   "requirements": [],
-  "version": "0.2.2"
+  "version": "0.3.0"
 }

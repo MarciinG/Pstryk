@@ -29,6 +29,26 @@ from .const import (
     CONF_CHEAP_PERCENT,
     CONF_CHEAP_PRICE,
     CONF_CYCLE_COST,
+    CONF_DEPOSIT_COVERS,
+    CONF_DEPOSIT_MARGIN,
+    CONF_DISCHARGE_POWER_KW,
+    CONF_DIST_BASE,
+    CONF_DIST_OFF,
+    CONF_DIST_PEAK,
+    CONF_DIST_TARIFF,
+    CONF_HP_KW_PER_DEG,
+    CONF_LOAD_HISTORY_DAYS,
+    CONF_OUTDOOR_TEMP_ENTITY,
+    CONF_PRICE_SOURCE,
+    CONF_PSE_ADDER,
+    CONF_PSE_FALLBACK,
+    CONF_PSE_SELL_FACTOR,
+    CONF_PV_CORRECTION,
+    CONF_PV_FORECAST_ENERGY,
+    CONF_SETTLEMENT,
+    CONF_VAT,
+    CONF_WEATHER_ENTITY,
+    CONF_WINTER_MIN_SOC,
     CONF_EFFICIENCY,
     CONF_EXPENSIVE_PERCENT,
     CONF_EXPENSIVE_PRICE,
@@ -63,13 +83,25 @@ from .const import (
     CONF_THRESHOLD_MODE,
     CONF_WINDOW_HOURS,
     DEFAULT_OPTIONS,
+    DEPOSIT_AUTO,
+    DEPOSIT_NO,
+    DEPOSIT_YES,
     DOMAIN,
     ENTITY_OPTIONS,
     IDLE_AUTO,
     IDLE_HOLD,
     IDLE_SMART,
     MULTI_ENTITY_OPTIONS,
+    SETTLEMENT_NET_BILLING,
+    SETTLEMENT_NONE,
+    SETTLEMENT_PSTRYK,
+    SOURCE_PSE,
+    TARIFF_API,
+    TARIFF_G11,
+    TARIFF_G12,
+    TARIFF_G12W,
     THRESHOLD_ABSOLUTE,
+    THRESHOLD_ENERGY,
     THRESHOLD_FLAGS,
     THRESHOLD_RELATIVE,
 )
@@ -77,6 +109,14 @@ from .const import (
 API_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_API_KEY): sel.TextSelector(
+            sel.TextSelectorConfig(type=sel.TextSelectorType.PASSWORD)
+        )
+    }
+)
+# Klucz jest opcjonalny: bez niego ceny liczone są z RCE PSE (np. przed umową z Pstrykiem)
+USER_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_API_KEY): sel.TextSelector(
             sel.TextSelectorConfig(type=sel.TextSelectorType.PASSWORD)
         )
     }
@@ -96,6 +136,17 @@ async def _validate_key(hass, api_key: str) -> str | None:
     except PstrykError:
         return "cannot_connect"
     return None
+
+
+def _correction_ok(text: Any) -> bool:
+    """1–12 liczb (procenty) oddzielonych przecinkami."""
+    parts = [p.strip() for p in str(text or "").replace(";", ",").split(",") if p.strip()]
+    if not 1 <= len(parts) <= 12:
+        return False
+    try:
+        return all(0 <= float(p.replace("%", "")) <= 200 for p in parts)
+    except ValueError:
+        return False
 
 
 def _number(min_v: float, max_v: float, step: float, unit: str | None = None):
@@ -138,7 +189,8 @@ def _schema_prices(o: Mapping[str, Any]) -> vol.Schema:
     return vol.Schema(
         {
             **_req(CONF_THRESHOLD_MODE, o, _select(
-                [THRESHOLD_FLAGS, THRESHOLD_ABSOLUTE, THRESHOLD_RELATIVE], CONF_THRESHOLD_MODE
+                [THRESHOLD_ENERGY, THRESHOLD_FLAGS, THRESHOLD_ABSOLUTE, THRESHOLD_RELATIVE],
+                CONF_THRESHOLD_MODE,
             )),
             **_req(CONF_CHEAP_PRICE, o, _number(-5, 10, 0.01, "PLN/kWh")),
             **_req(CONF_EXPENSIVE_PRICE, o, _number(-5, 10, 0.01, "PLN/kWh")),
@@ -158,6 +210,7 @@ def _schema_battery(o: Mapping[str, Any]) -> vol.Schema:
             **_req(CONF_MAX_SOC, o, _number(0, 100, 1, "%")),
             **_req(CONF_CAPACITY_KWH, o, _number(0, 500, 0.1, "kWh")),
             **_req(CONF_CHARGE_POWER_KW, o, _number(0, 100, 0.1, "kW")),
+            **_req(CONF_DISCHARGE_POWER_KW, o, _number(0, 100, 0.1, "kW")),
             **_req(CONF_AVG_LOAD_KW, o, _number(0, 100, 0.1, "kW")),
             **_req(CONF_EFFICIENCY, o, _number(50, 100, 1, "%")),
             **_req(CONF_MIN_SPREAD, o, _number(0, 5, 0.01, "PLN/kWh")),
@@ -222,14 +275,56 @@ def _schema_outage(o: Mapping[str, Any]) -> vol.Schema:
                 CONF_STORM_ENTITY, description={"suggested_value": o.get(CONF_STORM_ENTITY)}
             ): sel.EntitySelector(sel.EntitySelectorConfig()),
             **_req(CONF_STORM_RESERVE, o, _number(0, 100, 1, "%")),
+            **_req(CONF_WINTER_MIN_SOC, o, _number(0, 100, 1, "%")),
+        }
+    )
+
+
+def _schema_tariff(o: Mapping[str, Any]) -> vol.Schema:
+    return vol.Schema(
+        {
+            **_req(CONF_SETTLEMENT, o, _select(
+                [SETTLEMENT_PSTRYK, SETTLEMENT_NET_BILLING, SETTLEMENT_NONE], CONF_SETTLEMENT
+            )),
+            **_req(CONF_DEPOSIT_COVERS, o, _select(
+                [DEPOSIT_AUTO, DEPOSIT_YES, DEPOSIT_NO], CONF_DEPOSIT_COVERS
+            )),
+            **_req(CONF_DEPOSIT_MARGIN, o, _number(0, 100, 1, "%")),
+            **_req(CONF_DIST_TARIFF, o, _select(
+                [TARIFF_API, TARIFF_G11, TARIFF_G12, TARIFF_G12W], CONF_DIST_TARIFF
+            )),
+            **_req(CONF_DIST_PEAK, o, _number(0, 5, 0.0001, "PLN/kWh")),
+            **_req(CONF_DIST_OFF, o, _number(0, 5, 0.0001, "PLN/kWh")),
+            **_req(CONF_DIST_BASE, o, _number(0, 5, 0.0001, "PLN/kWh")),
+            **_req(CONF_VAT, o, _number(0, 50, 1, "%")),
+            **_req(CONF_PSE_ADDER, o, _number(-1, 5, 0.001, "PLN/kWh")),
+            **_req(CONF_PSE_SELL_FACTOR, o, _number(0, 5, 0.01)),
+            **_req(CONF_PSE_FALLBACK, o, sel.BooleanSelector()),
+        }
+    )
+
+
+def _schema_forecast(o: Mapping[str, Any]) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Optional(
+                CONF_WEATHER_ENTITY, description={"suggested_value": o.get(CONF_WEATHER_ENTITY)}
+            ): sel.EntitySelector(sel.EntitySelectorConfig(domain="weather")),
+            **_entity(CONF_OUTDOOR_TEMP_ENTITY, o, device_class="temperature"),
+            **_req(CONF_HP_KW_PER_DEG, o, _number(0, 2, 0.01, "kW/°C")),
+            **_req(CONF_LOAD_HISTORY_DAYS, o, _number(3, 60, 1, "d")),
+            **_req(CONF_PV_FORECAST_ENERGY, o, sel.BooleanSelector()),
+            **_req(CONF_PV_CORRECTION, o, sel.TextSelector()),
         }
     )
 
 
 OPTION_STEPS = {
     "prices": _schema_prices,
+    "tariff": _schema_tariff,
     "battery": _schema_battery,
     "pv": _schema_pv,
+    "forecast": _schema_forecast,
     "grid": _schema_grid,
     "savings": _schema_savings,
     "outage": _schema_outage,
@@ -246,7 +341,16 @@ class PstrykConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            key = user_input[CONF_API_KEY].strip()
+            key = (user_input.get(CONF_API_KEY) or "").strip()
+            if not key:
+                # Bez klucza: ceny z RCE PSE + marża, dystrybucja i VAT z ustawień
+                await self.async_set_unique_id("pstryk_pse")
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title="Ceny RCE (PSE)",
+                    data={CONF_PRICE_SOURCE: SOURCE_PSE},
+                    options=dict(DEFAULT_OPTIONS),
+                )
             await self.async_set_unique_id(f"pstryk_{key[-8:]}")
             self._abort_if_unique_id_configured()
             if (err := await _validate_key(self.hass, key)) is None:
@@ -254,7 +358,7 @@ class PstrykConfigFlow(ConfigFlow, domain=DOMAIN):
                     title="Pstryk", data={CONF_API_KEY: key}, options=dict(DEFAULT_OPTIONS)
                 )
             errors["base"] = err
-        return self.async_show_form(step_id="user", data_schema=API_SCHEMA, errors=errors)
+        return self.async_show_form(step_id="user", data_schema=USER_SCHEMA, errors=errors)
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
@@ -303,6 +407,8 @@ class PstrykOptionsFlow(OptionsFlow):
             return "price_range"
         if data[CONF_SURPLUS_OFF_SOC] >= data[CONF_SURPLUS_ON_SOC]:
             return "surplus_range"
+        if not _correction_ok(data.get(CONF_PV_CORRECTION)):
+            return "pv_correction"
         return None
 
     async def _step(
@@ -342,3 +448,9 @@ class PstrykOptionsFlow(OptionsFlow):
 
     async def async_step_outage(self, user_input=None) -> ConfigFlowResult:
         return await self._step("outage", user_input)
+
+    async def async_step_tariff(self, user_input=None) -> ConfigFlowResult:
+        return await self._step("tariff", user_input)
+
+    async def async_step_forecast(self, user_input=None) -> ConfigFlowResult:
+        return await self._step("forecast", user_input)

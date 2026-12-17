@@ -19,7 +19,7 @@ Strategia dla godzin pośrednich (idle_mode):
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone, tzinfo
 from enum import StrEnum
 
@@ -27,9 +27,11 @@ from .const import (
     IDLE_AUTO,
     IDLE_SMART,
     THRESHOLD_ABSOLUTE,
+    THRESHOLD_ENERGY,
     THRESHOLD_FLAGS,
     THRESHOLD_RELATIVE,
 )
+from .optimizer import BatteryParams, EnergySlot, optimize
 
 
 class Mode(StrEnum):
@@ -59,6 +61,7 @@ class PriceSlot:
     service: float | None = field(default=None, compare=False)
     vat: float | None = field(default=None, compare=False)
     excise: float | None = field(default=None, compare=False)
+    source: str = field(default="pstryk", compare=False)  # pstryk / pse
 
     @property
     def hours(self) -> float:
@@ -93,6 +96,7 @@ class PlannerConfig:
     pv_sufficient_margin_kw: float = 0.5  # nadwyżka PV ponad zużycie, by nie ładować z sieci
     export_allowed: bool = True  # False = nadwyżki PV nie można oddać do sieci
     cycle_cost: float = 0.0  # koszt zużycia magazynu na 1 kWh przepuszczoną przez magazyn
+    discharge_power_kw: float = 0.0  # 0 = jak moc ładowania
 
 
 @dataclass(frozen=True)
@@ -110,6 +114,21 @@ class PvState:
     tz: tzinfo = timezone.utc  # strefa czasowa do ustalenia "dziś"/"jutro"
 
 
+@dataclass(frozen=True)
+class EnergyContext:
+    """Prognozy i realne ceny dla planera energetycznego (klucz: początek przedziału)."""
+
+    load_kwh: dict[datetime, float] = field(default_factory=dict)  # na cały przedział
+    pv_kwh: dict[datetime, float] = field(default_factory=dict)
+    cash_buy: dict[datetime, float] = field(default_factory=dict)
+    cash_sell: dict[datetime, float] = field(default_factory=dict)
+    default_load_kw: float = 0.5
+    deposit_covered: bool = False
+    full_coverage: bool = False  # depozyt pokrywa cały rachunek (Pstryk)
+    load_source: str = "default"
+    pv_source: str = "none"
+
+
 @dataclass
 class Plan:
     """Wynik planowania."""
@@ -125,6 +144,12 @@ class Plan:
     charge_slots: list[PriceSlot] = field(default_factory=list)
     discharge_slots: list[PriceSlot] = field(default_factory=list)
     schedule: list[tuple[PriceSlot, Mode]] = field(default_factory=list)
+    strategy: str = "thresholds"
+    target_soc: float | None = None  # do jakiego SoC ładować z sieci w bieżącym przedziale
+    expected_gain: float | None = None  # szacowany zysk z planu (PLN)
+    forecast: list[dict] = field(default_factory=list)  # przebieg godzinowy planu
+    deposit_covered: bool = False
+    extra: dict = field(default_factory=dict)
 
     @property
     def next_charge(self) -> PriceSlot | None:
@@ -154,7 +179,7 @@ def thresholds(
     """Zwraca (próg taniej, próg drogiej energii) dla trybów absolutnego i względnego."""
     if cfg.threshold_mode == THRESHOLD_ABSOLUTE:
         return cfg.cheap_price, cfg.expensive_price
-    if cfg.threshold_mode == THRESHOLD_RELATIVE:
+    if cfg.threshold_mode in (THRESHOLD_RELATIVE, THRESHOLD_ENERGY):
         prices = [s.buy for s in slots if s.buy is not None]
         if not prices:
             return None, None
@@ -248,8 +273,19 @@ def make_plan(
     cfg: PlannerConfig,
     discharge_locked: bool = False,
     pv: PvState | None = None,
+    energy: EnergyContext | None = None,
 ) -> Plan:
     """Wyznacza tryb pracy magazynu dla bieżącej chwili oraz harmonogram na przyszłość."""
+    if cfg.threshold_mode == THRESHOLD_ENERGY:
+        if soc is not None and cfg.capacity_kwh > 0:
+            return make_energy_plan(
+                slots, now, soc, cfg, discharge_locked, pv, energy or EnergyContext()
+            )
+        # Bez SoC lub pojemności nie da się liczyć energii – planer progowy
+        fallback = replace(cfg, threshold_mode=THRESHOLD_RELATIVE)
+        plan = make_plan(slots, now, soc, fallback, discharge_locked, pv)
+        plan.reason += " (planer progowy – ustaw pojemność magazynu i czujnik SoC)"
+        return plan
     smart = cfg.idle_mode == IDLE_SMART
     pv = pv or PvState()
     idle = Mode.AUTO if cfg.idle_mode == IDLE_AUTO else Mode.HOLD
@@ -474,6 +510,183 @@ def make_plan(
     )
 
 
+def _hm(slot: PriceSlot, tz) -> str:
+    return slot.start.astimezone(tz).strftime("%H:%M")
+
+
+def make_energy_plan(
+    slots: list[PriceSlot],
+    now: datetime,
+    soc: float,
+    cfg: PlannerConfig,
+    discharge_locked: bool,
+    pv: PvState | None,
+    ctx: EnergyContext,
+) -> Plan:
+    """Plan na podstawie bilansu energii (moduł optimizer)."""
+    pv = pv or PvState()
+    tz = pv.tz
+    idle = Mode.AUTO if cfg.idle_mode == IDLE_AUTO else Mode.HOLD
+    known = sorted((s for s in slots if s.buy is not None), key=lambda s: s.start)
+    cheap_th, exp_th = thresholds(known, cfg)
+    horizon = [s for s in known if s.end > now]
+    current = next((s for s in horizon if s.contains(now)), None)
+    base = Plan(
+        mode=idle,
+        reason="Brak ceny dla bieżącej godziny",
+        cheap_threshold=cheap_th,
+        expensive_threshold=exp_th,
+        strategy="energy",
+        deposit_covered=ctx.deposit_covered,
+    )
+    if current is None:
+        return base
+    horizon = horizon[horizon.index(current):]
+    soc_txt = f" (SoC {soc:.0f}%)"
+    cap = cfg.capacity_kwh
+    stored = soc / 100 * cap
+    min_kwh = cfg.min_soc / 100 * cap
+    if discharge_locked:
+        min_kwh = max(min_kwh, stored)
+    charge_kw = cfg.charge_power_kw if cfg.charge_power_kw > 0 else cap / 2
+    dis_kw = cfg.discharge_power_kw or charge_kw
+    load_kw = cfg.avg_load_kw if cfg.avg_load_kw > 0 else ctx.default_load_kw
+
+    eslots: list[EnergySlot] = []
+    for s in horizon:
+        frac = 1.0
+        if s is current:
+            frac = max(0.0, (s.end - now).total_seconds()) / max(
+                1.0, (s.end - s.start).total_seconds()
+            )
+        hours = s.hours * frac
+        eslots.append(
+            EnergySlot(
+                start=s.start,
+                hours=hours,
+                buy=ctx.cash_buy.get(s.start, s.buy),
+                sell=ctx.cash_sell.get(s.start, 0.0 if not cfg.export_allowed else s.sell or 0.0),
+                load_kwh=ctx.load_kwh.get(s.start, load_kw * s.hours) * frac,
+                pv_kwh=ctx.pv_kwh.get(s.start, 0.0) * frac,
+            )
+        )
+    res = optimize(
+        eslots,
+        BatteryParams(
+            stored_kwh=stored,
+            min_kwh=min_kwh,
+            max_kwh=cfg.max_soc / 100 * cap,
+            charge_kw=charge_kw,
+            discharge_kw=dis_kw,
+            efficiency=cfg.efficiency / 100,
+            wear=cfg.cycle_cost,
+            min_spread=cfg.min_spread,
+        ),
+    )
+
+    def slot_mode(i: int) -> Mode:
+        if ctx.full_coverage:
+            return Mode.AUTO
+        if res.grid_charge[i] > 0.01:
+            return Mode.CHARGE
+        if res.discharge[i] > 0.01:
+            return Mode.BATTERY
+        if eslots[i].surplus > 0.05:
+            return Mode.AUTO  # nadwyżka PV trafia do magazynu
+        if res.stored[i] > min_kwh + 0.1 and any(
+            d > 0.01 for d in res.discharge[i + 1 :]
+        ):
+            return Mode.HOLD  # energia czeka na droższe godziny
+        return idle
+
+    modes = [slot_mode(i) for i in range(len(horizon))]
+    mode = modes[0]
+    target = None
+    later_dis = [horizon[i] for i in range(1, len(horizon)) if res.discharge[i] > 0.01]
+    exp_slot = max(later_dis, key=lambda s: s.buy, default=None)
+
+    if ctx.full_coverage:
+        reason = (
+            "Depozyt prosumencki pokrywa rachunki – ładowanie z sieci nic nie da, "
+            f"magazyn pracuje tylko na energii z paneli{soc_txt}"
+        )
+        if soc <= cfg.min_soc or discharge_locked:
+            mode = Mode.HOLD
+            reason = f"Depozyt pokrywa rachunki, magazyn na rezerwie{soc_txt}"
+    elif current.buy <= 0 and soc < cfg.max_soc:
+        mode = Mode.CHARGE
+        target = cfg.max_soc
+        reason = f"Ujemna cena: {current.buy:.2f} {_unit()}{soc_txt}"
+    elif mode == Mode.CHARGE:
+        target = min(cfg.max_soc, res.stored[1] / cap * 100)
+        flows = [f for f in res.flows if f[0] == 0]
+        gain = sum(f[3] * f[2] for f in flows) / max(EPS_KWH, sum(f[2] for f in flows))
+        if pv.sufficient if pv.sufficient is not None else False:
+            mode = Mode.HOLD
+            reason = (
+                "Plan przewiduje ładowanie z sieci, ale panele właśnie pokrywają "
+                f"zużycie i ładują magazyn{soc_txt}"
+            )
+        elif soc >= target - 0.5:
+            mode = idle
+            reason = f"Magazyn naładowany do planowanego poziomu {target:.0f}%{soc_txt}"
+        else:
+            reason = (
+                f"Ładowanie z sieci po {current.buy:.2f} {_unit()} do {target:.0f}% – "
+                f"energia potrzebna w droższych godzinach, zysk ok. {gain:.2f} {_unit()} "
+                f"po stratach i zużyciu{soc_txt}"
+            )
+    elif mode == Mode.BATTERY:
+        reason = f"Dom z magazynu: prąd kosztuje {current.buy:.2f} {_unit()}{soc_txt}"
+    elif mode == Mode.HOLD and exp_slot is not None:
+        reason = (
+            f"Energia w magazynie czeka na droższe godziny "
+            f"(od {_hm(later_dis[0], tz)}, do {exp_slot.buy:.2f} {_unit()}){soc_txt}"
+        )
+    elif mode == Mode.AUTO and eslots[0].surplus > 0.05:
+        reason = f"Nadwyżka z paneli ładuje magazyn{soc_txt}"
+    elif soc <= cfg.min_soc or discharge_locked:
+        reason = f"Magazyn na rezerwie – dom z sieci{soc_txt}"
+    else:
+        reason = f"Brak opłacalnej pracy magazynu w tej godzinie{soc_txt}"
+
+    if mode != Mode.CHARGE and ctx.deposit_covered and not ctx.full_coverage:
+        reason += " · depozyt pokrywa część energetyczną – liczy się tylko dystrybucja"
+
+    modes[0] = mode
+    schedule = list(zip(horizon, modes, strict=True))
+    forecast = [
+        {
+            "start": s.start,
+            "price": s.buy,
+            "mode": m.value,
+            "load_kwh": round(e.load_kwh, 2),
+            "pv_kwh": round(e.pv_kwh, 2),
+            "grid_charge_kwh": round(res.grid_charge[i], 2),
+            "discharge_kwh": round(res.discharge[i], 2),
+            "soc": round(min(100.0, max(0.0, res.stored[i + 1] / cap * 100)), 1),
+        }
+        for i, (s, m, e) in enumerate(zip(horizon, modes, eslots, strict=True))
+    ]
+    return replace(
+        base,
+        mode=mode,
+        reason=reason,
+        current=current,
+        target_price=exp_slot.buy if exp_slot else None,
+        charge_slots=[s for s, m in schedule if m == Mode.CHARGE],
+        discharge_slots=[s for s, m in schedule if m == Mode.BATTERY],
+        schedule=schedule,
+        target_soc=target,
+        expected_gain=round(res.gain, 2),
+        forecast=forecast,
+        pv_to_battery_kwh=round(sum(res.pv_charge), 2),
+    )
+
+
+EPS_KWH = 1e-6
+
+
 def _unit() -> str:
     return "zł/kWh"
 
@@ -514,23 +727,16 @@ def apply_override(
     elif mode == Mode.CHARGE and soc is not None and soc >= cfg.max_soc:
         mode = Mode.HOLD
         reason = f"Tryb ręczny: magazyn pełny{soc_txt}"
-    return Plan(
+    return replace(
+        plan,
         mode=mode,
         reason=reason,
-        current=plan.current,
-        cheap_threshold=plan.cheap_threshold,
-        expensive_threshold=plan.expensive_threshold,
-        target_price=plan.target_price,
-        pv_to_battery_kwh=plan.pv_to_battery_kwh,
-        pv_overflow_kwh=plan.pv_overflow_kwh,
-        charge_slots=plan.charge_slots,
-        discharge_slots=plan.discharge_slots,
-        schedule=plan.schedule,
+        target_soc=cfg.max_soc if mode == Mode.CHARGE else None,
     )
 
 
 def cheapest_window(
-    slots: list[PriceSlot], now: datetime, hours: int
+    slots: list[PriceSlot], now: datetime, hours: float
 ) -> tuple[list[PriceSlot], float] | None:
     """Najtańsze ciągłe okno `hours` godzin z przyszłych, opublikowanych cen."""
     future = [s for s in sorted(slots, key=lambda s: s.start) if s.buy is not None and s.end > now]
@@ -554,18 +760,13 @@ def cheapest_window(
 def outage_plan(plan: Plan, soc: float | None) -> Plan:
     """Brak napięcia w sieci: falownik sam zasila dom z magazynu i paneli."""
     soc_txt = f" (SoC {soc:.0f}%)" if soc is not None else ""
-    return Plan(
+    return replace(
+        plan,
         mode=Mode.OUTAGE,
         reason=f"Brak napięcia w sieci – dom zasilany z magazynu i paneli{soc_txt}",
-        current=plan.current,
-        cheap_threshold=plan.cheap_threshold,
-        expensive_threshold=plan.expensive_threshold,
-        target_price=plan.target_price,
-        pv_to_battery_kwh=plan.pv_to_battery_kwh,
-        pv_overflow_kwh=plan.pv_overflow_kwh,
         charge_slots=[],
         discharge_slots=[],
-        schedule=plan.schedule,
+        target_soc=None,
     )
 
 
@@ -599,18 +800,10 @@ def apply_dwell(
     if elapsed >= timedelta(minutes=min_minutes):
         return plan
     left = max(1, round((timedelta(minutes=min_minutes) - elapsed).total_seconds() / 60))
-    return Plan(
+    return replace(
+        plan,
         mode=last_mode,
         reason=f"{plan.reason} – zmiana na „{plan.mode.value}” za {left} min (ochrona falownika)",
-        current=plan.current,
-        cheap_threshold=plan.cheap_threshold,
-        expensive_threshold=plan.expensive_threshold,
-        target_price=plan.target_price,
-        pv_to_battery_kwh=plan.pv_to_battery_kwh,
-        pv_overflow_kwh=plan.pv_overflow_kwh,
-        charge_slots=plan.charge_slots,
-        discharge_slots=plan.discharge_slots,
-        schedule=plan.schedule,
     )
 
 

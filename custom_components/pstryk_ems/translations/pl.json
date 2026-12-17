@@ -3,12 +3,12 @@
     "step": {
       "user": {
         "title": "Pstryk",
-        "description": "Podaj klucz API z aplikacji Pstryk.",
+        "description": "Podaj klucz API z aplikacji Pstryk. Bez klucza (np. przed umową z Pstrykiem) integracja liczy ceny z Rynkowej Ceny Energii PSE, marży sprzedawcy, dystrybucji i VAT z ustawień.",
         "data": {
           "api_key": "Klucz API"
         },
         "data_description": {
-          "api_key": "Klucz znajdziesz w aplikacji Pstryk: Konto → Urządzenia i integracje → API."
+          "api_key": "Klucz znajdziesz w aplikacji Pstryk: Konto → Urządzenia i integracje → API. Zostaw puste, by używać cen z PSE."
         }
       },
       "reauth_confirm": {
@@ -37,8 +37,10 @@
         "title": "Ustawienia Pstryk",
         "menu_options": {
           "prices": "Ceny i progi",
+          "tariff": "Taryfa, rozliczenie i depozyt",
           "battery": "Magazyn energii",
           "pv": "Panele PV i nadwyżka",
+          "forecast": "Prognozy zużycia i produkcji",
           "grid": "Przyłącze i licznik",
           "savings": "Oszczędności",
           "outage": "Awaria sieci i rezerwa"
@@ -72,16 +74,18 @@
           "min_spread": "Minimalny zysk z ładowania z sieci",
           "cycle_cost": "Koszt zużycia magazynu",
           "idle_mode": "Co robić w godzinach o cenie pośredniej",
-          "mode_min_minutes": "Minimalny czas między zmianami trybu"
+          "mode_min_minutes": "Minimalny czas między zmianami trybu",
+          "discharge_power_kw": "Moc rozładowania (0 = jak ładowanie)"
         },
         "data_description": {
           "soc_entity": "Zalecany. Bez odczytu SoC integracja nie pozwoli zasilać domu z magazynu.",
-          "capacity_kwh": "Razem z mocą ładowania i SoC pozwala wybrać tylko tyle najtańszych godzin, ile potrzeba do naładowania.",
-          "avg_load_kw": "Pozwala zachować energię na najdroższe godziny, gdy magazyn nie wystarczy na cały drogi okres.",
+          "capacity_kwh": "Razem z mocą ładowania i SoC pozwala wybrać tylko tyle najtańszych godzin, ile potrzeba do naładowania. Wymagana przez planer energetyczny (razem z czujnikiem SoC).",
+          "avg_load_kw": "Pozwala zachować energię na najdroższe godziny, gdy magazyn nie wystarczy na cały drogi okres. Używana, gdy nie ma historii zużycia (Prognozy). 0 = 0,5 kW.",
           "min_spread": "Ładowanie z sieci tylko gdy: cena teraz ≤ cena drogich godzin × sprawność − ta wartość.",
           "cycle_cost": "Ile kosztuje zużycie baterii na każdą kWh przepuszczoną przez magazyn (cena magazynu ÷ (pojemność × liczba cykli)). Wliczane do opłacalności ładowania z sieci. LiFePO4: zwykle 0,10–0,25 zł.",
           "idle_mode": "Inteligentnie: magazyn w godzinach pośrednich oddaje tylko nadwyżkę ponad zapas na drogie godziny i tylko gdy cena przewyższa koszt ponownego naładowania. Wymaga pojemności, średniego poboru i czujnika SoC – bez nich działa jak „czekaj”.",
-          "mode_min_minutes": "0 = bez ograniczenia. Dla falowników wyspowych (np. SRNE) zalecane 30 min – mniej zapisów do pamięci falownika i mniej przełączeń przekaźnika. Awaria sieci, tryb ręczny, rozładowany lub pełny magazyn zmieniają tryb od razu."
+          "mode_min_minutes": "0 = bez ograniczenia. Dla falowników wyspowych (np. SRNE) zalecane 30 min – mniej zapisów do pamięci falownika i mniej przełączeń przekaźnika. Awaria sieci, tryb ręczny, rozładowany lub pełny magazyn zmieniają tryb od razu.",
+          "discharge_power_kw": "Używana przez planer energetyczny do oceny, ile energii magazyn odda w godzinie."
         }
       },
       "pv": {
@@ -145,24 +149,74 @@
         "data": {
           "grid_voltage_entities": "Napięcie faz sieci (wykrywanie awarii)",
           "storm_entity": "Encja ostrzeżenia (np. burza)",
-          "storm_reserve": "Rezerwa SoC przy ostrzeżeniu"
+          "storm_reserve": "Rezerwa SoC przy ostrzeżeniu",
+          "winter_min_soc": "Rezerwa zimowa (XI–III)"
         },
         "data_description": {
           "grid_voltage_entities": "Z licznika SDM630 na przyłączu: napięcie L1, L2, L3. Brak napięcia we wszystkich fazach = awaria sieci.",
           "storm_entity": "Dowolna encja – np. ostrzeżenie IMGW / Meteoalarm albo input_boolean. Gdy jest aktywna, magazyn trzyma wyższą rezerwę na wypadek awarii.",
-          "storm_reserve": "Przy ostrzeżeniu ta wartość zastępuje minimalny SoC, jeśli jest wyższa. Podczas awarii falownik i tak rozładowuje magazyn do własnego progu."
+          "storm_reserve": "Przy ostrzeżeniu ta wartość zastępuje minimalny SoC, jeśli jest wyższa. Podczas awarii falownik i tak rozładowuje magazyn do własnego progu.",
+          "winter_min_soc": "Wyższy minimalny SoC od listopada do marca – zapas na awarię zimą, gdy panele go nie odbudują. 0 = bez zmiany."
+        }
+      },
+      "tariff": {
+        "title": "Taryfa, rozliczenie i depozyt",
+        "data": {
+          "settlement": "Rozliczenie nadwyżek z paneli",
+          "deposit_covers": "Czy depozyt pokrywa rachunki",
+          "deposit_margin": "Zapas depozytu ponad rachunki",
+          "dist_tariff": "Taryfa dystrybucyjna",
+          "dist_peak": "Dystrybucja – strefa szczytowa (netto)",
+          "dist_off": "Dystrybucja – strefa pozaszczytowa (netto)",
+          "dist_base": "Dystrybucja całodobowa G11 (netto)",
+          "vat": "VAT",
+          "pse_adder": "Marża sprzedawcy i opłaty ponad RCE (netto)",
+          "pse_sell_factor": "Współczynnik wartości energii oddanej",
+          "pse_fallback": "Awaryjne ceny z PSE, gdy API Pstryka nie działa"
+        },
+        "data_description": {
+          "settlement": "Pstryk: depozyt pokrywa cały rachunek (z dystrybucją), nadwyżka nie jest wypłacana. Net-billing: depozyt pokrywa tylko część energetyczną, dystrybucję płacisz zawsze. Brak: oddana energia nic nie daje.",
+          "deposit_covers": "Automatycznie: z danych licznika Pstryka z ostatnich 12 miesięcy (min. 6). Gdy depozyt pokrywa rachunki, ładowanie z sieci nie daje żadnej oszczędności – tylko straty i zużycie ogniw – więc planer go nie robi. W net-billingu liczy się wtedy już tylko różnica stawek dystrybucji.",
+          "deposit_margin": "Depozyt musi przekraczać rachunki o tyle procent, by uznać je za pokryte (zapas na gorszy rok).",
+          "dist_tariff": "„Z API” – ceny Pstryka zawierają już właściwą dystrybucję. G12/G12w – integracja dolicza różnicę stawek strefowych, jeśli API podaje płaską dystrybucję (przy cenach z PSE zawsze). G12w: tańsza strefa 13–15 i 22–6 w dni robocze oraz całe weekendy i święta.",
+          "dist_peak": "Suma składników zmiennych: opłata sieciowa, jakościowa, OZE, kogeneracyjna (Energa-Operator 2026: 0,4017).",
+          "dist_off": "Energa-Operator 2026: 0,0851.",
+          "dist_base": "Energa-Operator 2026: 0,3485. Używana też jako stawka zawarta w cenie z API, gdy API nie podaje składnika dystrybucji.",
+          "pse_adder": "Tylko dla cen liczonych z PSE: marża sprzedawcy, akcyza i opłaty handlowe za kWh.",
+          "pse_sell_factor": "Wartość 1 kWh oddanej = RCE × współczynnik (net-billing: 1,23)."
+        }
+      },
+      "forecast": {
+        "title": "Prognozy zużycia i produkcji",
+        "data": {
+          "weather_entity": "Prognoza pogody (temperatura)",
+          "outdoor_temp_entity": "Czujnik temperatury zewnętrznej",
+          "hp_kw_per_deg": "Pompa ciepła: dodatkowa moc na każdy °C chłodniej",
+          "load_history_days": "Historia zużycia do profilu",
+          "pv_forecast_energy": "Godzinowa prognoza PV z panelu Energia",
+          "pv_correction": "Korekta prognozy PV w miesiącach (%)"
+        },
+        "data_description": {
+          "weather_entity": "Np. weather.forecast_dom (Met.no). Godzinowa prognoza temperatury koryguje zużycie pompy ciepła.",
+          "outdoor_temp_entity": "Historia temperatury pozwala wyznaczyć wpływ mrozu na zużycie automatycznie.",
+          "hp_kw_per_deg": "0 = wyznacz z historii zużycia i temperatury. Typowo 0,05–0,15 kW/°C.",
+          "load_history_days": "Profil godzinowy (dni robocze i wolne osobno) budowany ze statystyk czujnika energii lub mocy domu z kategorii Oszczędności / Panele PV.",
+          "pv_forecast_energy": "Używa integracji prognoz (Forecast.Solar, Solcast) przypisanych do paneli w panelu Energia – np. dwie płaszczyzny dachu SE i NW. Bez nich dzienne sumy z czujników prognozy są rozkładane na godziny.",
+          "pv_correction": "12 wartości od stycznia do grudnia, np. zacienienie zimą: 85,90,95,100,100,100,100,100,100,95,90,80"
         }
       }
     },
     "error": {
       "soc_range": "Minimalny SoC musi być mniejszy od docelowego",
       "price_range": "Próg taniej energii musi być niższy od progu drogiej",
-      "surplus_range": "Próg wyłączenia nadwyżki musi być niższy od progu włączenia"
+      "surplus_range": "Próg wyłączenia nadwyżki musi być niższy od progu włączenia",
+      "pv_correction": "Korekta PV: podaj od 1 do 12 liczb (0–200) oddzielonych przecinkami"
     }
   },
   "selector": {
     "threshold_mode": {
       "options": {
+        "energy": "Planer energetyczny: ile kWh potrzeba i skąd najtaniej (zalecane)",
         "flags": "Flagi Pstryka (tania/droga godzina wg Pstryka)",
         "absolute": "Stałe progi cenowe (PLN/kWh)",
         "relative": "Względnie: X% najtańszych i najdroższych godzin"
@@ -173,6 +227,28 @@
         "hold": "Dom z sieci, magazyn czeka na drogie godziny",
         "auto": "Normalna praca falownika (autokonsumpcja)",
         "smart": "Inteligentnie: tylko nadwyżka energii, gdy się opłaca (zalecane)"
+      }
+    },
+    "settlement": {
+      "options": {
+        "pstryk": "Pstryk – depozyt pokrywa cały rachunek",
+        "net_billing": "Net-billing – depozyt tylko na energię",
+        "none": "Bez rozliczania nadwyżek"
+      }
+    },
+    "deposit_covers": {
+      "options": {
+        "auto": "Automatycznie z danych licznika",
+        "yes": "Tak – nie ładuj z sieci",
+        "no": "Nie – oszczędzaj na zakupie"
+      }
+    },
+    "dist_tariff": {
+      "options": {
+        "api": "Z API (ceny zawierają dystrybucję)",
+        "g11": "G11 – całodobowa",
+        "g12": "G12 – dwustrefowa",
+        "g12w": "G12w – dwustrefowa z weekendami"
       }
     }
   },
@@ -322,6 +398,21 @@
       },
       "own_energy_today": {
         "name": "Energia z własnych źródeł dziś"
+      },
+      "target_soc": {
+        "name": "Docelowy SoC ładowania"
+      },
+      "reserve_soc": {
+        "name": "Rezerwa magazynu"
+      },
+      "plan_gain": {
+        "name": "Szacowany zysk z planu"
+      },
+      "deposit_balance": {
+        "name": "Nadwyżka depozytu (12 mies.)"
+      },
+      "load_profile_days": {
+        "name": "Profil zużycia – dni historii"
       }
     },
     "binary_sensor": {
@@ -348,6 +439,12 @@
       },
       "storm_reserve": {
         "name": "Podwyższona rezerwa (ostrzeżenie)"
+      },
+      "deposit_covers_bills": {
+        "name": "Depozyt pokrywa rachunki"
+      },
+      "distribution_offpeak": {
+        "name": "Tańsza strefa dystrybucji"
       }
     },
     "switch": {
@@ -371,6 +468,81 @@
       "refresh_prices": {
         "name": "Odśwież ceny"
       }
+    }
+  },
+  "services": {
+    "get_plan": {
+      "name": "Pobierz plan magazynu",
+      "description": "Zwraca bieżący tryb, docelowy SoC i plan godzinowy (ceny, zużycie, PV, ładowanie, rozładowanie, SoC).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Wpis integracji",
+          "description": "Opcjonalnie, gdy skonfigurowano kilka wpisów."
+        }
+      }
+    },
+    "set_reserve": {
+      "name": "Ustaw rezerwę magazynu",
+      "description": "Tymczasowo podnosi minimalny SoC (np. przed burzą lub zapowiedzianym wyłączeniem prądu).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Wpis integracji",
+          "description": "Opcjonalnie, gdy skonfigurowano kilka wpisów."
+        },
+        "reserve": {
+          "name": "Rezerwa",
+          "description": "Minimalny SoC (%), poniżej którego magazyn nie zasila domu."
+        },
+        "duration": {
+          "name": "Na jak długo",
+          "description": "Po tym czasie rezerwa wraca do ustawień. Puste = do odwołania."
+        },
+        "until": {
+          "name": "Do kiedy",
+          "description": "Alternatywnie do czasu trwania."
+        },
+        "charge": {
+          "name": "Doładuj z sieci",
+          "description": "Jeśli SoC jest poniżej rezerwy, ładuj magazyn z sieci do rezerwy niezależnie od cen (np. przed burzą)."
+        }
+      }
+    },
+    "clear_reserve": {
+      "name": "Usuń rezerwę magazynu",
+      "description": "Przywraca minimalny SoC z ustawień.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Wpis integracji",
+          "description": "Opcjonalnie, gdy skonfigurowano kilka wpisów."
+        }
+      }
+    },
+    "cheapest_window": {
+      "name": "Najtańsze okno",
+      "description": "Znajduje najtańszy ciągły przedział o zadanej długości (np. pranie, zmywarka).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Wpis integracji",
+          "description": "Opcjonalnie, gdy skonfigurowano kilka wpisów."
+        },
+        "hours": {
+          "name": "Długość (h)",
+          "description": "Czas pracy urządzenia."
+        },
+        "start_after": {
+          "name": "Nie wcześniej niż",
+          "description": "Domyślnie od teraz."
+        },
+        "end_before": {
+          "name": "Zakończyć przed",
+          "description": "Np. rano przed wyjściem."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Integracja Pstryk nie jest uruchomiona"
     }
   }
 }

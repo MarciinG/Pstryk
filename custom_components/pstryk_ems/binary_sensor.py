@@ -70,6 +70,16 @@ BINARY_SENSORS: tuple[PstrykBinaryDescription, ...] = (
         value_fn=lambda d: d.storm_active,
     ),
     PstrykBinaryDescription(
+        key="deposit_covers_bills",
+        icon="mdi:safe-square-outline",
+        value_fn=lambda d: bool(d.deposit and d.deposit.covers),
+    ),
+    PstrykBinaryDescription(
+        key="distribution_offpeak",
+        icon="mdi:transmission-tower-export",
+        value_fn=lambda d: d.offpeak,
+    ),
+    PstrykBinaryDescription(
         key="tomorrow_available",
         icon="mdi:calendar-check",
         value_fn=lambda d: bool(d.slots_for_day(1)),

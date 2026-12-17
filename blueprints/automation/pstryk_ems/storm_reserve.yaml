@@ -1,0 +1,63 @@
+blueprint:
+  name: Pstryk – rezerwa magazynu przy ostrzeżeniach (burza, wichura)
+  description: >
+    Gdy którekolwiek ostrzeżenie jest aktywne (np. IMGW, Meteoalarm, zapowiedziane
+    wyłączenie prądu jako input_boolean), podnosi rezerwę magazynu przez akcję
+    `pstryk_ems.set_reserve`. Po ustaniu ostrzeżeń rezerwa wraca do ustawień.
+
+
+    Aktywne = stan inny niż off / 0 / brak / unknown / unavailable (poziomy ostrzeżeń
+    IMGW 1–3 są aktywne). Rezerwa wygasa sama po zadanym czasie – na wypadek, gdyby
+    encja ostrzeżenia przestała się aktualizować.
+  domain: automation
+  input:
+    warnings:
+      name: Encje ostrzeżeń
+      selector:
+        entity:
+          multiple: true
+    reserve:
+      name: Rezerwa przy ostrzeżeniu
+      default: 90
+      selector:
+        number: { min: 10, max: 100, unit_of_measurement: "%" }
+    charge:
+      name: Doładuj z sieci do rezerwy
+      description: Przy ostrzeżeniu ładuje magazyn z sieci do rezerwy niezależnie od cen.
+      default: true
+      selector: { boolean: {} }
+    max_hours:
+      name: Maksymalny czas rezerwy
+      default: 12
+      selector:
+        number: { min: 1, max: 72, unit_of_measurement: h }
+
+mode: restart
+
+variables:
+  warnings: !input warnings
+  reserve: !input reserve
+  max_hours: !input max_hours
+  charge: !input charge
+  active: >
+    {{ warnings | map('states') | map('lower')
+       | reject('in', ['off', '0', '0.0', 'none', 'brak', '', 'unknown', 'unavailable', 'false'])
+       | list | count > 0 }}
+
+triggers:
+  - trigger: state
+    entity_id: !input warnings
+  - trigger: homeassistant
+    event: start
+
+actions:
+  - if: "{{ active }}"
+    then:
+      - action: pstryk_ems.set_reserve
+        data:
+          reserve: "{{ reserve }}"
+          charge: "{{ charge }}"
+          duration:
+            hours: "{{ max_hours }}"
+    else:
+      - action: pstryk_ems.clear_reserve

@@ -5,8 +5,9 @@
 Nieoficjalna integracja społecznościowa, niepowiązana z firmą Pstryk. Logo Pstryk
 służy tylko do oznaczenia usługi, z którą integracja współpracuje.
 
-Integracja pobiera dynamiczne ceny energii z API Pstryk i na ich podstawie wyznacza,
-co ma robić domowy magazyn energii:
+Integracja pobiera dynamiczne ceny energii z API Pstryk (albo, bez umowy z Pstrykiem,
+liczy je z Rynkowej Ceny Energii PSE) i na ich podstawie wyznacza, co ma robić domowy
+magazyn energii:
 
 | Tryb (`sensor.pstryk_battery_mode`) | Kiedy | Co robi dom |
 |---|---|---|
@@ -38,16 +39,19 @@ Logo integracji wyświetla się w Home Assistancie od wersji 2026.3.
 1. W aplikacji Pstryk wygeneruj klucz API (Konto → Urządzenia i integracje → API).
    Klucz jest dostępny dla klientów Pstryka z aktywną umową. Bez umowy API odrzuca zapytania.
 2. HA → Ustawienia → Urządzenia i usługi → Dodaj integrację → **Pstryk Energy Manager**
-   → wklej klucz.
+   → wklej klucz. **Bez klucza** (pole puste) integracja liczy ceny z RCE PSE:
+   `(RCE + marża sprzedawcy + dystrybucja w danej strefie) × VAT` – działa przed podpisaniem
+   umowy i z dowolnym sprzedawcą z ceną dynamiczną.
 3. Kliknij **Konfiguruj** przy integracji. Ustawienia są w menu kategorii: *Ceny i progi*,
-   *Magazyn energii*, *Panele PV i nadwyżka*, *Przyłącze i licznik*, *Oszczędności*,
+   *Taryfa, rozliczenie i depozyt*, *Magazyn energii*, *Panele PV i nadwyżka*,
+   *Prognozy zużycia i produkcji*, *Przyłącze i licznik*, *Oszczędności*,
    *Awaria sieci i rezerwa*. Każdą kategorię zapisujesz osobno.
 
 Najważniejsze opcje:
 
 | Opcja | Znaczenie |
 |---|---|
-| Sposób wyznaczania taniej/drogiej energii | **Flagi Pstryka** (godziny oznaczone przez Pstryka jako tanie/drogie), **stałe progi** w zł/kWh albo **względnie** (X% najtańszych i najdroższych godzin z dziś+jutro) |
+| Sposób wyznaczania taniej/drogiej energii | **Planer energetyczny** (domyślny od 0.3.0, opis niżej), **flagi Pstryka** (godziny oznaczone przez Pstryka jako tanie/drogie), **stałe progi** w zł/kWh albo **względnie** (X% najtańszych i najdroższych godzin z dziś+jutro) |
 | Czujnik SoC | encja z % naładowania magazynu, np. `sensor.battery_soc`. **Bez niego (lub gdy jest niedostępny) magazyn nigdy nie zasila domu** |
 | Minimalny SoC (domyślnie 25%) | przy SoC ≤ tej wartości magazyn **nie zasila domu**, nawet przy najdroższej cenie |
 | Histereza SoC (domyślnie 5%) | po zejściu do minimum rozładowanie wraca dopiero od min + histereza (np. 30%), żeby falownik nie przełączał się co chwilę przy 25↔26% |
@@ -130,7 +134,51 @@ i tak doładuje go z sieci za 0,45 zł.
 > Ustaw akcje w blueprincie tak, żeby blokowały tylko **rozładowanie** (np. min SoC
 > rozładowania = 100%), a nie ładowanie z PV.
 
-### Jak to liczy
+### Planer energetyczny (zalecany)
+
+Zamiast pytać „czy jest tanio?”, planer liczy **energię**:
+
+1. Dla każdej godziny dziś i jutro prognozuje zużycie domu (profil z historii, osobno dni
+   robocze i wolne, z poprawką na mróz dla pompy ciepła) i produkcję PV (godzinowa prognoza
+   z panelu Energia – np. dwie płaszczyzny dachu – z miesięczną korektą na zacienienie).
+2. Godziny, w których dom pobiera z sieci, rozpatruje **od najdroższej** i dla każdej szuka
+   najtańszego źródła: energia już w magazynie, nadwyżka PV wcześniej, zakup z sieci wcześniej.
+3. Zakup z sieci jest planowany tylko wtedy, gdy
+   `cena w godzinie deficytu − cena zakupu / sprawność − koszt zużycia > minimalny zysk`,
+   i tylko **tyle kWh, ile zabraknie** – z zachowaniem pojemności i mocy ładowania.
+4. `sensor.pstryk_target_soc` mówi, do ilu % ładować w bieżącej godzinie (do użycia w akcjach
+   blueprintu), `sensor.pstryk_plan_gain` – szacowany zysk, a atrybut `hours` – plan godzinowy
+   (ceny, zużycie, PV, ładowanie, rozładowanie, SoC).
+
+Wymaga czujnika SoC i pojemności magazynu; bez nich działa planer progowy (względny).
+Bez historii zużycia przyjmuje *średni pobór domu* (albo 0,5 kW), bez prognozy PV – zero
+produkcji (ostrożnie: kupi z sieci więcej).
+
+### Depozyt prosumencki – kiedy NIE ładować z sieci
+
+Jeśli wartość energii oddanej w ostatnich 12 miesiącach pokrywa rachunki (z zapasem,
+domyślnie 10%), „oszczędzanie” na zakupie tylko powiększa nadwyżkę depozytu, której Pstryk
+nie wypłaca. Ładowanie magazynu tanim prądem daje wtedy wyłącznie straty sprawności i zużycie
+ogniw, więc planer energetyczny go nie robi:
+
+| Rozliczenie | Depozyt pokrywa rachunki → |
+|---|---|
+| **Pstryk** (depozyt na cały rachunek) | bez ładowania z sieci; magazyn pracuje tylko na energii z paneli (autokonsumpcja, rezerwa na awarię) |
+| **Net-billing** (depozyt tylko na energię) | liczy się już tylko różnica stawek dystrybucji – przy G12w ładowanie w nocy/weekend nadal może się opłacać, przy G11 nie |
+| **Bez rozliczenia** | nie dotyczy |
+
+Ocena jest automatyczna z danych licznika Pstryka (min. 6 miesięcy), można ją też wymusić
+(*Tak* / *Nie*). Stan: `binary_sensor.pstryk_deposit_covers_bills`, `sensor.pstryk_deposit_balance`.
+
+### Taryfa dystrybucyjna G12 / G12w
+
+Jeśli API Pstryka podaje płaską dystrybucję, a masz G12/G12w, integracja dolicza różnicę
+stawek strefowych (netto × VAT). G12w (Energa-Operator): tańsza strefa 13–15 i 22–6 w dni
+robocze oraz całe soboty, niedziele i święta (z Wielkanocą, Bożym Ciałem i Wigilią).
+Domyślne stawki: Energa-Operator 2026 – 0,4017 / 0,0851 zł/kWh netto (G11: 0,3485).
+`binary_sensor.pstryk_distribution_offpeak` – czy trwa tańsza strefa.
+
+### Jak to liczy (planer progowy)
 
 1. Bierze ceny na dziś i jutro (jutrzejsze pojawiają się zwykle ok. 13–14).
 2. Klasyfikuje każdą godzinę jako tanią, drogą albo pośrednią.
@@ -190,6 +238,12 @@ awarii falownik rozładowuje magazyn do własnego, sprzętowego progu** (np. 10%
 tego nie ogranicza. Gdy aktywne jest ostrzeżenie (np. burzowe), rezerwa rośnie do wartości
 z ustawień (domyślnie 50%), żeby przed możliwą awarią było więcej energii.
 
+**Rezerwa zimowa** (listopad–marzec) podnosi minimum, gdy panele nie odbudują zapasu.
+Akcja `pstryk_ems.set_reserve` ustawia rezerwę na określony czas (np. z blueprintu
+ostrzeżeń IMGW) – z `charge: true` magazyn doładuje się z sieci do rezerwy niezależnie od
+cen i depozytu (bezpieczeństwo ważniejsze niż ekonomia); `pstryk_ems.clear_reserve` ją usuwa. `sensor.pstryk_reserve_soc` pokazuje
+obowiązującą rezerwę.
+
 Gdy napięcie zniknie we wszystkich fazach, tryb magazynu zmienia się na `outage`
 (*Awaria sieci*), a blueprint może wykonać dodatkowe akcje, np. wyłączyć duże odbiorniki.
 
@@ -215,6 +269,12 @@ oszczędności w chwili ładowania i podnosi je, gdy magazyn zasila dom w drogic
 | `binary_sensor.pstryk_grid_outage` | awaria sieci (brak napięcia we wszystkich fazach) |
 | `binary_sensor.pstryk_storm_reserve` | aktywna podwyższona rezerwa (ostrzeżenie) |
 | `sensor.pstryk_savings_today`, `_month`, `_year`, `_total`, `sensor.pstryk_own_energy_today` | oszczędności dzięki panelom i magazynowi; energia z własnych źródeł dziś |
+| `sensor.pstryk_target_soc` | do ilu % ładować z sieci w bieżącej godzinie (planer energetyczny) |
+| `sensor.pstryk_reserve_soc` | obowiązująca rezerwa (minimum, ostrzeżenie, zima, `set_reserve`) |
+| `sensor.pstryk_plan_gain` | szacowany zysk z planu (zł); atrybut `hours` – plan godzinowy |
+| `sensor.pstryk_deposit_balance`, `binary_sensor.pstryk_deposit_covers_bills` | nadwyżka depozytu z 12 miesięcy i czy pokrywa rachunki |
+| `binary_sensor.pstryk_distribution_offpeak` | tańsza strefa dystrybucji (G12/G12w) |
+| `sensor.pstryk_load_profile_days` | (diagnostyka, domyślnie wyłączony) profil zużycia z historii |
 
 ### Ceny
 
@@ -341,6 +401,20 @@ Jeśli wolisz pisać automatyzacje samodzielnie, wystarczy wyzwalacz na zmianę 
 | **Pstryk – sterowanie magazynem energii** | akcje falownika dla trybów `charge` / `battery` / `hold` / `auto` / `outage`; opcjonalnie ustawia bezpieczny prąd/moc ładowania z sieci |
 | **Pstryk – nadwyżka PV do odbiornika** | grzałka CWU, bojler, ładowarka auta przy nadwyżce z paneli lub ujemnej cenie |
 | **Pstryk – powiadomienia** | ceny na jutro, ujemne ceny, niski poziom magazynu, awaria sieci i jej koniec, błąd integracji |
+| **Pstryk – ciepła woda (CWU) z nadwyżki i tanich godzin** | zasobnik CWU wyżej przy nadwyżce PV / tanim prądzie, niżej w drogich godzinach |
+| **Pstryk – pompa ciepła (SG-Ready / termostaty) według cen** | +1°C tanio, −1°C drogo; opcjonalnie wejścia SG-Ready |
+| **Pstryk – rezerwa magazynu przy ostrzeżeniach** | ostrzeżenia IMGW / Meteoalarm → rezerwa 80–100% na czas ostrzeżenia |
+| **Pstryk – pralka / zmywarka w najtańszym oknie** | po zgłoszeniu gotowości start w najtańszym oknie przed terminem |
+| **Pstryk – wieczorne podsumowanie planu** | codziennie: kiedy ładować z sieci, ile kWh, szacowany zysk |
+
+### Akcje
+
+| Akcja | Co robi |
+|---|---|
+| `pstryk_ems.get_plan` | zwraca tryb, docelowy SoC i plan godzinowy (odpowiedź do `response_variable`) |
+| `pstryk_ems.set_reserve` | rezerwa SoC na czas (`duration`) lub do chwili (`until`); `charge: true` – doładuj z sieci do rezerwy |
+| `pstryk_ems.clear_reserve` | usuwa rezerwę ustawioną akcją |
+| `pstryk_ems.cheapest_window` | najtańsze okno o długości `hours`, opcjonalnie między `start_after` a `end_before`; zwraca `start`, `end`, `average_price`, `delay_seconds` |
 
 Import: Ustawienia → Automatyzacje i sceny → Blueprinty → *Importuj blueprint* → link do
 pliku w katalogu `blueprints/automation/pstryk_ems/` na GitHubie.
@@ -358,7 +432,7 @@ Panel → Edytuj → Dodaj kartę → *Ręcznie* → wklej zawartość pliku.
 
 - Publikacji cen przez MQTT dla EVCC/Loxone i 7-dniowej prognozy cen – to zakres
   [pstryk-ai](https://github.com/piotr-siedlak/pstryk-ai).
-- Analizy taryf G12/G12W (godziny szczytu dystrybucji).
+- Sprzedaży energii z magazynu do sieci (arbitraż eksportowy).
 
 ## Testy
 
@@ -369,6 +443,9 @@ pytest
 
 ## Uwagi
 
+- Przy cenach z API Pstryka i taryfie G12/G12w integracja zakłada, że pole `dist_price`
+  to stawka **netto**. Jeśli API już różnicuje dystrybucję w ciągu doby, ceny nie są
+  korygowane (wybierz wtedy „Z API”).
 - Nazwy pól API (`price_gross`, `price_prosumer_gross`, `is_cheap`, `is_expensive`,
   endpoint `meter-data/unified-metrics`) pochodzą z działających integracji
   społeczności; dokumentacja: https://api.pstryk.pl/integrations/swagger/

@@ -3,6 +3,23 @@
 Nowe wydanie tworzy się automatycznie po zmianie wersji w
 `custom_components/pstryk_ems/manifest.json`. Opis wydania pochodzi z sekcji poniżej.
 
+## [0.3.0]
+
+### Nowości
+- **Planer energetyczny** (nowy domyślny sposób planowania): liczy, ile kWh dom pobierze w każdej godzinie (zużycie − PV), i bierze energię z najtańszego źródła – zapasu w magazynie, nadwyżki PV albo zakupu w najtańszych godzinach wcześniej. Ładuje z sieci tylko tyle, ile zabraknie, i tylko gdy różnica cen pokrywa straty sprawności i zużycie ogniw. Nowe czujniki: docelowy SoC ładowania, szacowany zysk z planem godzinowym, obowiązująca rezerwa
+- **Depozyt prosumencki:** gdy depozyt z ostatnich 12 miesięcy pokrywa rachunki, ładowanie z sieci nie daje żadnej oszczędności, tylko zużywa magazyn – planer go nie robi (Pstryk: tylko autokonsumpcja PV; net-billing: liczy się już tylko różnica stawek dystrybucji). Ocena automatyczna z danych licznika albo ręczna
+- **Taryfy G12 / G12w** z polskimi świętami (także ruchomymi i Wigilią): korekta cen o stawki strefowe, gdy API podaje płaską dystrybucję; czujnik tańszej strefy
+- **Ceny bez Pstryka:** konfiguracja bez klucza liczy ceny z RCE PSE (marża, dystrybucja, VAT z ustawień); przy awarii API Pstryka ceny z PSE służą jako zapasowe
+- **Prognoza zużycia** z historii (dni robocze / wolne) z poprawką na temperaturę dla pompy ciepła (współczynnik ręczny albo wyznaczany z historii)
+- **Godzinowa prognoza PV** z integracji prognoz z panelu Energia (np. dwie płaszczyzny dachu) z miesięczną korektą na zacienienie
+- **Rezerwa zimowa** (XI–III) i akcje `set_reserve` / `clear_reserve`; z `charge: true` magazyn doładowuje się z sieci do rezerwy (np. przed burzą) niezależnie od cen
+- Akcje `get_plan` i `cheapest_window` (z odpowiedzią)
+- Blueprinty: CWU z nadwyżki i tanich godzin, pompa ciepła (SG-Ready / termostaty), rezerwa przy ostrzeżeniach, pralka/zmywarka w najtańszym oknie, wieczorne podsumowanie planu
+
+### Uwaga przy aktualizacji
+- Istniejące wpisy zachowują dotychczasowy sposób planowania. Aby włączyć planer energetyczny: *Konfiguruj → Ceny i progi → Planer energetyczny* oraz uzupełnij pojemność magazynu i czujnik SoC.
+- Domyślne rozliczenie to *Pstryk* z automatyczną oceną depozytu; dla net-billingu zmień je w *Taryfa, rozliczenie i depozyt*.
+
 ## [0.2.2]
 
 ### Zmiany

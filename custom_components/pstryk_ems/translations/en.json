@@ -3,12 +3,12 @@
     "step": {
       "user": {
         "title": "Pstryk",
-        "description": "Enter your Pstryk API key.",
+        "description": "Enter the API key from the Pstryk app. Without a key (e.g. before signing a Pstryk contract) prices are calculated from the PSE market price (RCE), seller margin, distribution and VAT from the settings.",
         "data": {
           "api_key": "API key"
         },
         "data_description": {
-          "api_key": "Find it in the Pstryk app: Account → Devices and integrations → API."
+          "api_key": "Find the key in the Pstryk app: Account → Devices and integrations → API. Leave empty to use PSE prices."
         }
       },
       "reauth_confirm": {
@@ -37,8 +37,10 @@
         "title": "Pstryk settings",
         "menu_options": {
           "prices": "Prices and thresholds",
+          "tariff": "Tariff, settlement and deposit",
           "battery": "Battery",
           "pv": "PV and surplus",
+          "forecast": "Load and production forecasts",
           "grid": "Grid connection and meter",
           "savings": "Savings",
           "outage": "Grid outage and reserve"
@@ -72,16 +74,18 @@
           "min_spread": "Minimum profit for grid charging",
           "cycle_cost": "Battery wear cost",
           "idle_mode": "Behaviour in mid-price hours",
-          "mode_min_minutes": "Minimum time between mode changes"
+          "mode_min_minutes": "Minimum time between mode changes",
+          "discharge_power_kw": "Discharge power (0 = same as charging)"
         },
         "data_description": {
           "soc_entity": "Recommended. Without a SoC reading the battery is never used to power the house.",
-          "capacity_kwh": "With charge power and SoC lets the planner pick only as many cheapest hours as needed.",
-          "avg_load_kw": "Keeps energy for the most expensive hours when the battery can't cover the whole period.",
+          "capacity_kwh": "With charge power and SoC lets the planner pick only as many cheapest hours as needed. Required by the energy planner (together with the SoC sensor).",
+          "avg_load_kw": "Keeps energy for the most expensive hours when the battery can't cover the whole period. Used when there is no load history (Forecasts). 0 = 0.5 kW.",
           "min_spread": "Grid charging only if: price now ≤ expensive price × efficiency − this value.",
           "cycle_cost": "Wear cost per kWh cycled through the battery. Added to grid charging profitability.",
           "idle_mode": "Smart: in mid-price hours the battery only gives away surplus beyond what expensive hours need, and only when the price beats the recharge cost. Needs capacity, average load and SoC sensor – otherwise behaves like hold.",
-          "mode_min_minutes": "0 = off. Recommended 30 min for off-grid inverters. Safety changes are immediate."
+          "mode_min_minutes": "0 = off. Recommended 30 min for off-grid inverters. Safety changes are immediate.",
+          "discharge_power_kw": "Used by the energy planner to estimate how much energy the battery can deliver per hour."
         }
       },
       "pv": {
@@ -145,24 +149,74 @@
         "data": {
           "grid_voltage_entities": "Grid phase voltages (outage detection)",
           "storm_entity": "Warning entity (e.g. storm)",
-          "storm_reserve": "SoC reserve during warning"
+          "storm_reserve": "SoC reserve during warning",
+          "winter_min_soc": "Winter reserve (Nov–Mar)"
         },
         "data_description": {
           "grid_voltage_entities": "Grid meter L1–L3 voltages. No voltage on all phases = outage.",
           "storm_entity": "Any entity – e.g. a weather warning or input_boolean.",
-          "storm_reserve": "Replaces minimum SoC during a warning if higher."
+          "storm_reserve": "Replaces minimum SoC during a warning if higher.",
+          "winter_min_soc": "Higher minimum SoC from November to March – outage reserve when PV can't rebuild it. 0 = no change."
+        }
+      },
+      "tariff": {
+        "title": "Tariff, settlement and deposit",
+        "data": {
+          "settlement": "PV surplus settlement",
+          "deposit_covers": "Does the deposit cover the bills",
+          "deposit_margin": "Deposit margin above bills",
+          "dist_tariff": "Distribution tariff",
+          "dist_peak": "Distribution – peak zone (net)",
+          "dist_off": "Distribution – off-peak zone (net)",
+          "dist_base": "Distribution flat G11 (net)",
+          "vat": "VAT",
+          "pse_adder": "Seller margin and fees above RCE (net)",
+          "pse_sell_factor": "Exported energy value factor",
+          "pse_fallback": "Fallback PSE prices when the Pstryk API fails"
+        },
+        "data_description": {
+          "settlement": "Pstryk: the deposit covers the whole bill (incl. distribution), surplus is not paid out. Net-billing: the deposit covers only the energy part, distribution is always paid. None: exported energy earns nothing.",
+          "deposit_covers": "Automatic: from Pstryk meter data of the last 12 months (min. 6). When the deposit covers the bills, grid charging saves nothing – it only adds losses and cell wear – so the planner skips it. With net-billing only the distribution rate difference still matters.",
+          "deposit_margin": "The deposit must exceed the bills by this percentage to count as covering them.",
+          "dist_tariff": "\"From API\" – Pstryk prices already include the right distribution. G12/G12w – the integration adds the zone rate difference when the API reports flat distribution (always for PSE prices). G12w off-peak: 13–15 and 22–6 on workdays plus whole weekends and holidays.",
+          "dist_peak": "Sum of variable charges: network, quality, RES, CHP (Energa-Operator 2026: 0.4017).",
+          "dist_off": "Energa-Operator 2026: 0.0851.",
+          "dist_base": "Energa-Operator 2026: 0.3485. Also assumed to be included in API prices when the API doesn't report the distribution component.",
+          "pse_adder": "Only for PSE-based prices: seller margin, excise and trading fees per kWh.",
+          "pse_sell_factor": "Value of 1 exported kWh = RCE × factor (net-billing: 1.23)."
+        }
+      },
+      "forecast": {
+        "title": "Load and production forecasts",
+        "data": {
+          "weather_entity": "Weather forecast (temperature)",
+          "outdoor_temp_entity": "Outdoor temperature sensor",
+          "hp_kw_per_deg": "Heat pump: extra power per °C colder",
+          "load_history_days": "Load history used for the profile",
+          "pv_forecast_energy": "Hourly PV forecast from the Energy dashboard",
+          "pv_correction": "Monthly PV forecast correction (%)"
+        },
+        "data_description": {
+          "weather_entity": "E.g. weather.forecast_home (Met.no). The hourly temperature forecast adjusts heat pump load.",
+          "outdoor_temp_entity": "Temperature history lets the integration learn the effect of cold on consumption.",
+          "hp_kw_per_deg": "0 = learn from load and temperature history. Typically 0.05–0.15 kW/°C.",
+          "load_history_days": "Hourly profile (workdays and days off separately) built from statistics of the house energy or power sensor.",
+          "pv_forecast_energy": "Uses forecast integrations (Forecast.Solar, Solcast) assigned to solar panels in the Energy dashboard – e.g. two roof planes. Without them daily totals from forecast sensors are spread over the hours.",
+          "pv_correction": "12 values January–December, e.g. winter shading: 85,90,95,100,100,100,100,100,100,95,90,80"
         }
       }
     },
     "error": {
       "soc_range": "Minimum SoC must be lower than target SoC",
       "price_range": "Cheap threshold must be lower than expensive threshold",
-      "surplus_range": "Surplus off threshold must be lower than on threshold"
+      "surplus_range": "Surplus off threshold must be lower than on threshold",
+      "pv_correction": "PV correction: enter 1 to 12 numbers (0–200) separated by commas"
     }
   },
   "selector": {
     "threshold_mode": {
       "options": {
+        "energy": "Energy planner: how many kWh are needed and where to get them cheapest (recommended)",
         "flags": "Pstryk flags (cheap/expensive as marked by Pstryk)",
         "absolute": "Fixed price thresholds (PLN/kWh)",
         "relative": "Relative: X% cheapest and most expensive hours"
@@ -173,6 +227,28 @@
         "hold": "Grid powers house, battery waits for expensive hours",
         "auto": "Normal inverter operation (self-consumption)",
         "smart": "Smart: only surplus energy when worth it (recommended)"
+      }
+    },
+    "settlement": {
+      "options": {
+        "pstryk": "Pstryk – deposit covers the whole bill",
+        "net_billing": "Net-billing – deposit covers energy only",
+        "none": "No surplus settlement"
+      }
+    },
+    "deposit_covers": {
+      "options": {
+        "auto": "Automatically from meter data",
+        "yes": "Yes – don't charge from grid",
+        "no": "No – save on purchases"
+      }
+    },
+    "dist_tariff": {
+      "options": {
+        "api": "From API (prices include distribution)",
+        "g11": "G11 – flat",
+        "g12": "G12 – two-zone",
+        "g12w": "G12w – two-zone with weekends"
       }
     }
   },
@@ -322,6 +398,21 @@
       },
       "own_energy_today": {
         "name": "Own energy today"
+      },
+      "target_soc": {
+        "name": "Charge target SoC"
+      },
+      "reserve_soc": {
+        "name": "Battery reserve"
+      },
+      "plan_gain": {
+        "name": "Expected plan gain"
+      },
+      "deposit_balance": {
+        "name": "Deposit surplus (12 months)"
+      },
+      "load_profile_days": {
+        "name": "Load profile – history days"
       }
     },
     "binary_sensor": {
@@ -348,6 +439,12 @@
       },
       "storm_reserve": {
         "name": "Raised reserve (warning)"
+      },
+      "deposit_covers_bills": {
+        "name": "Deposit covers bills"
+      },
+      "distribution_offpeak": {
+        "name": "Distribution off-peak zone"
       }
     },
     "switch": {
@@ -371,6 +468,81 @@
       "refresh_prices": {
         "name": "Refresh prices"
       }
+    }
+  },
+  "services": {
+    "get_plan": {
+      "name": "Get battery plan",
+      "description": "Returns the current mode, target SoC and the hourly plan (prices, load, PV, charging, discharging, SoC).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Optional when several entries are configured."
+        }
+      }
+    },
+    "set_reserve": {
+      "name": "Set battery reserve",
+      "description": "Temporarily raises the minimum SoC (e.g. before a storm or a planned outage).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Optional when several entries are configured."
+        },
+        "reserve": {
+          "name": "Reserve",
+          "description": "Minimum SoC (%) below which the battery doesn't power the house."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "After this time the reserve returns to the settings. Empty = until cleared."
+        },
+        "until": {
+          "name": "Until",
+          "description": "Alternative to duration."
+        },
+        "charge": {
+          "name": "Charge from grid",
+          "description": "If SoC is below the reserve, charge the battery from the grid up to the reserve regardless of prices (e.g. before a storm)."
+        }
+      }
+    },
+    "clear_reserve": {
+      "name": "Clear battery reserve",
+      "description": "Restores the minimum SoC from the settings.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Optional when several entries are configured."
+        }
+      }
+    },
+    "cheapest_window": {
+      "name": "Cheapest window",
+      "description": "Finds the cheapest continuous period of a given length (e.g. washing machine, dishwasher).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Optional when several entries are configured."
+        },
+        "hours": {
+          "name": "Length (h)",
+          "description": "Appliance run time."
+        },
+        "start_after": {
+          "name": "Not earlier than",
+          "description": "Defaults to now."
+        },
+        "end_before": {
+          "name": "Finish before",
+          "description": "E.g. in the morning before leaving."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "The Pstryk integration is not running"
     }
   }
 }
